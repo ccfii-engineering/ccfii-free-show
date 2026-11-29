@@ -101,7 +101,7 @@ export class WinPowerPoint {
         this.pending.clear()
     }
 
-    private call(cmd: string, args: string[] = [], timeout = stepTimeout): Promise<any> {
+    private call(cmd: string, args: (string | number)[] = [], timeout = stepTimeout): Promise<any> {
         return new Promise((resolve, reject) => {
             let child: WinProcess
             try {
@@ -157,9 +157,28 @@ export class WinPowerPoint {
     // titles and notes do not change during a show: read once, then reuse
     async info() {
         if (this.infoCache) return this.infoCache
-        const info = await this.call("info", [this.target], openTimeout)
+        const answer = await this.call("info", [this.target], openTimeout)
+        // PowerShell 5.1 can turn a one element array into a scalar: accept both
+        const list = (value: unknown) => (Array.isArray(value) ? value : typeof value === "string" ? [value] : [])
+        const info = { ...answer, titles: list(answer?.titles), notes: list(answer?.notes) }
         this.infoCache = info
         return info
+    }
+
+    /** The device name of the display that holds the middle of this rectangle (physical pixels), like \\.\DISPLAY3, or null. */
+    async displayFor(rect: { x: number; y: number; width: number; height: number }): Promise<string | null> {
+        const device = await this.call("displayFor", [Math.round(rect.x), Math.round(rect.y), Math.round(rect.width), Math.round(rect.height)])
+        return typeof device === "string" && device ? device : null
+    }
+
+    /** Make PowerPoint's slide show use this display. Returns what it had before, to put back with restoreDisplay. */
+    async setDisplay(device: string): Promise<string | null> {
+        const answer = await this.call("setDisplay", [device])
+        return typeof answer?.previous === "string" && answer.previous ? answer.previous : null
+    }
+
+    restoreDisplay(previous: string | null) {
+        return this.call("restoreDisplay", [previous || ""])
     }
     // closes our own copy only (the script never touches another presentation)
     async close(deckPath: string = this.target) {

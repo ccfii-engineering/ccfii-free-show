@@ -11,6 +11,11 @@ const h = vi.hoisted(() => ({
     startGate: undefined as undefined | Promise<void>,
     stopGate: undefined as undefined | Promise<void>,
     openError: undefined as any,
+    outputs: [] as { id: string; onTop: boolean; bounds: any }[],
+    mainBounds: { x: 100, y: 100, width: 1200, height: 800 } as any,
+    updateValue: vi.fn(),
+    displayDevice: "\\\\.\\DISPLAY3" as string | null,
+    previousDisplay: null as string | null,
     closeDeck: vi.fn(async () => {}),
     copies: [] as string[],
     winCreated: 0,
@@ -38,6 +43,9 @@ vi.mock("slideshow", () => ({
             await h.stopGate
         })
         end = vi.fn()
+        displayFor = vi.fn(async () => h.displayDevice)
+        setDisplay = vi.fn(async () => h.previousDisplay)
+        restoreDisplay = vi.fn(async () => {})
         dispose = vi.fn(async () => {})
         stat = vi.fn(async () => h.stat)
         info = vi.fn(async () => {
@@ -85,8 +93,28 @@ vi.mock("./deckInfo", async (importOriginal) => ({
     readDeckInfo: async () => h.expectedDeck
 }))
 vi.mock("./closeDeck", () => ({ closeDeck: (...args: any[]) => h.closeDeck(...args) }))
-vi.mock("../OutputHelper", () => ({ OutputHelper: { getAllOutputs: () => [] } }))
-vi.mock("../helpers/OutputValues", () => ({ OutputValues: { updateValue: vi.fn() } }))
+vi.mock("../OutputHelper", () => ({
+    OutputHelper: {
+        getAllOutputs: () =>
+            h.outputs.map((output) => ({
+                id: output.id,
+                window: { isAlwaysOnTop: () => output.onTop, getBounds: () => output.bounds, isDestroyed: () => false }
+            }))
+    }
+}))
+vi.mock("../helpers/OutputValues", () => ({ OutputValues: { updateValue: (...args: any[]) => h.updateValue(...args) } }))
+// three displays in a row: operator (1), OBS (2), projector (3)
+vi.mock("./projectorElectron", () => ({
+    getProjectorDeps: () => ({
+        getDisplayMatching: (rect: any) => {
+            const id = Math.min(3, Math.floor((rect.x + rect.width / 2) / 1920) + 1)
+            return { id, bounds: { x: (id - 1) * 1920, y: 0, width: 1920, height: 1080 } }
+        },
+        dipToScreenRect: (rect: any) => rect,
+        outputs: h.outputs.map((output) => ({ id: output.id, window: { getBounds: () => output.bounds } })),
+        mainBounds: h.mainBounds
+    })
+}))
 
 async function load() {
     vi.resetModules()
@@ -105,6 +133,11 @@ beforeEach(() => {
     h.startGate = undefined
     h.stopGate = undefined
     h.openError = undefined
+    h.outputs = [{ id: "out1", onTop: true, bounds: { x: 3840, y: 0, width: 1920, height: 1080 } }]
+    h.mainBounds = { x: 100, y: 100, width: 1200, height: 800 }
+    h.updateValue.mockClear()
+    h.displayDevice = "\\\\.\\DISPLAY3"
+    h.previousDisplay = null
     h.closeDeck.mockClear()
     h.copies.length = 0
     h.winCreated = 0
@@ -142,6 +175,7 @@ describe("presentation control", () => {
 
         const first = presentationControl({ action: "next" })
         const second = presentationControl({ action: "next" })
+        await vi.waitFor(() => expect(h.instances[0].next).toHaveBeenCalled())
         release()
         await Promise.all([first, second])
 
@@ -556,6 +590,183 @@ describe("app quit", () => {
 
         expect(h.instances[0].close).not.toHaveBeenCalled()
         expect(h.instances[0].stop).not.toHaveBeenCalled()
+    })
+})
+
+describe("projector placement", () => {
+    const aot = (value: boolean) => h.updateValue.mock.calls.filter((c) => c[0].key === "alwaysOnTop" && c[0].value === value).map((c) => c[0].id)
+
+    it("puts PowerPoint on the output's display and takes FreeShow's output off always on top, then restores both when stopped", async () => {
+        h.previousDisplay = "\\\\.\\DISPLAY1"
+        const { startSlideshow, presentationControl } = await load()
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+
+        expect(h.instances[0].displayFor).toHaveBeenCalledWith({ x: 3840, y: 0, width: 1920, height: 1080 })
+        expect(h.instances[0].setDisplay).toHaveBeenCalledWith("\\\\.\\DISPLAY3")
+        expect(aot(false)).toEqual(["out1"])
+        // the show starts only after the screen is set
+        expect(h.instances[0].setDisplay.mock.invocationCallOrder[0]).toBeLessThan(h.instances[0].start.mock.invocationCallOrder[0])
+
+        await presentationControl({ action: "stop" })
+        await vi.waitFor(() => expect(h.instances[0].restoreDisplay).toHaveBeenCalledWith("\\\\.\\DISPLAY1"))
+        expect(aot(true)).toEqual(["out1"])
+    })
+
+    it("only changes outputs that are on the projector's display", async () => {
+        h.outputs = [
+            { id: "projector", onTop: true, bounds: { x: 3840, y: 0, width: 1920, height: 1080 } },
+            { id: "obs", onTop: true, bounds: { x: 1920, y: 0, width: 1920, height: 1080 } }
+        ]
+        const { startSlideshow } = await load()
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "projector" })
+
+        expect(aot(false)).toEqual(["projector"])
+    })
+
+    it("restores the screen and the output when the show ends by itself", async () => {
+        vi.useFakeTimers()
+        try {
+            const { startSlideshow } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+            expect(aot(true)).toEqual([])
+
+            h.stat = { state: "editing", position: 1, slides: 3 }
+            await vi.advanceTimersByTimeAsync(5000)
+
+            expect(h.instances[0].restoreDisplay).toHaveBeenCalledTimes(1)
+            expect(aot(true)).toEqual(["out1"])
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it("restores them when the app quits, once", async () => {
+        const { startSlideshow, shutdownPresentation } = await load()
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+
+        await shutdownPresentation()
+        await shutdownPresentation()
+
+        expect(h.instances[0].restoreDisplay).toHaveBeenCalledTimes(1)
+        expect(aot(true)).toEqual(["out1"])
+    })
+
+    it("does not start when the output's display cannot be determined", async () => {
+        h.displayDevice = null
+        const { startSlideshow } = await load()
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+
+        expect(h.instances[0].start).not.toHaveBeenCalled()
+        expect(h.instances[0].setDisplay).not.toHaveBeenCalled()
+        expect(aot(false)).toEqual([])
+        expect(h.sent.mock.calls.some((c) => c[0] === "ALERT" && String(c[1]).includes("could not be determined"))).toBe(true)
+        expect(h.sent.mock.calls.some((c) => c[1]?.token === "t1" && c[1]?.id === undefined)).toBe(true)
+    })
+
+    it("never puts PowerPoint on the operator's display", async () => {
+        h.outputs = [{ id: "out1", onTop: true, bounds: { x: 0, y: 0, width: 1920, height: 1080 } }]
+        const { startSlideshow } = await load()
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+
+        expect(h.instances[0].start).not.toHaveBeenCalled()
+        expect(h.instances[0].setDisplay).not.toHaveBeenCalled()
+        expect(h.sent.mock.calls.some((c) => c[0] === "ALERT" && String(c[1]).includes("same screen"))).toBe(true)
+    })
+
+    it("restores nothing when the start failed before the screen was set", async () => {
+        h.openError = "boom"
+        const { startSlideshow } = await load()
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+
+        expect(h.instances[0].restoreDisplay).not.toHaveBeenCalled()
+        expect(aot(true)).toEqual([])
+    })
+})
+
+describe("transitions and the end screen", () => {
+    it("reads the end screen (position slides + 1, or State 5 reported as ended) as ended", async () => {
+        const { normalizeStat } = await load()
+        expect(normalizeStat({ state: "viewing", position: 4, slides: 3 })).toMatchObject({ position: null, ended: true })
+        expect(normalizeStat({ state: "viewing", position: 3, slides: 3, ended: true })).toMatchObject({ position: null, ended: true })
+        expect(normalizeStat({ state: "viewing", position: null, slides: 3 })).toMatchObject({ ended: true })
+        expect(normalizeStat({ state: "editing", position: 1, slides: 3 })).toEqual({ state: "editing", position: 1, slides: 3 })
+    })
+
+    it("keeps the last known position while PowerPoint reads 0 during a transition", async () => {
+        const { normalizeStat } = await load()
+        normalizeStat({ state: "viewing", position: 2, slides: 5 })
+        expect(normalizeStat({ state: "viewing", position: 0, slides: 5 })).toMatchObject({ position: 2, transitioning: true })
+        expect(normalizeStat({ state: "viewing", position: 3, slides: 5 })).toMatchObject({ position: 3, transitioning: false })
+    })
+
+    it("holds a Next that arrives during a transition until the position is back, then sends it once", async () => {
+        vi.useFakeTimers()
+        try {
+            const { startSlideshow, presentationControl } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+            const show = h.instances[0]
+            const positions = [0, 0, 0, 2]
+            show.stat.mockImplementation(async () => ({ state: "viewing", position: positions.length > 1 ? positions.shift() : positions[0], slides: 5 }))
+            // the last poll saw a transition
+            await presentationControl({ action: "next" })
+            expect(show.next).toHaveBeenCalledTimes(1)
+            await vi.advanceTimersByTimeAsync(100)
+
+            const first = presentationControl({ action: "next" })
+            // more presses while it waits collapse into the held one
+            const more = [presentationControl({ action: "next" }), presentationControl({ action: "next" })]
+            await vi.advanceTimersByTimeAsync(100)
+            expect(show.next).toHaveBeenCalledTimes(1)
+            await vi.advanceTimersByTimeAsync(600)
+            await Promise.all([first, ...more])
+
+            expect(show.next).toHaveBeenCalledTimes(2)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it("sends right away when the show is not in a transition", async () => {
+        const { startSlideshow, presentationControl } = await load()
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+        const before = h.instances[0].stat.mock.calls.length
+
+        await presentationControl({ action: "next" })
+
+        expect(h.instances[0].next).toHaveBeenCalledTimes(1)
+        expect(h.instances[0].stat.mock.calls.length).toBe(before)
+    })
+
+    it("gives up waiting after 2.5 s and sends anyway", async () => {
+        vi.useFakeTimers()
+        try {
+            const { startSlideshow, presentationControl } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+            const show = h.instances[0]
+            show.stat.mockImplementation(async () => ({ state: "viewing", position: 0, slides: 5 }))
+            await presentationControl({ action: "next" })
+            await vi.advanceTimersByTimeAsync(100)
+            show.next.mockClear()
+
+            const held = presentationControl({ action: "next" })
+            await vi.advanceTimersByTimeAsync(3000)
+            await held
+
+            expect(show.next).toHaveBeenCalledTimes(1)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it("normalizes carriage returns and vertical tabs in titles and notes", async () => {
+        h.info = { titles: ["Sunday\u000bService", "a\r\nb"], notes: ["line one\rline two\u000bline three", "x"] }
+        const { startSlideshow } = await load()
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+
+        const last = h.sent.mock.calls.map((c) => c[1]).filter((state) => state?.info?.titles?.length)
+        const info = last[last.length - 1].info
+        expect(info.titles).toEqual(["Sunday Service", "a b"])
+        expect(info.notes[0]).toBe("line one\nline two\nline three")
     })
 })
 

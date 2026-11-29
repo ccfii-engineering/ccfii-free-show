@@ -3,7 +3,7 @@ import { uid } from "uid"
 import { Main } from "../../../../types/IPC/Main"
 import { sendMain } from "../../../IPC/main"
 import { activePopup, alertMessage, outputs, presentationData } from "../../../stores"
-import { clearBackground, clearSlide } from "../../output/clear"
+import { clearBackground } from "../../output/clear"
 import { getAllActiveOutputIds, setOutput } from "../../helpers/output"
 import { createPptLaunch, setActivePptLaunch, type LaunchPhase } from "./pptLaunch"
 
@@ -13,7 +13,8 @@ export const pptChoosing = writable(false)
 
 export const pptLaunch = createPptLaunch({
     newToken: () => uid(),
-    start: (request) => sendMain(Main.START_SLIDESHOW, request),
+    // the deck is shown on the display of the first active output (PowerPoint replaces FreeShow there)
+    start: (request) => sendMain(Main.START_SLIDESHOW, { ...request, outputId: getAllActiveOutputIds()[0] }),
     stop: () => sendMain(Main.PRESENTATION_CONTROL, { action: "stop" }),
     showSlide: (path, name, token) => {
         const data = get(presentationData)
@@ -25,10 +26,7 @@ export const pptLaunch = createPptLaunch({
     },
     targetOutputs: () => getAllActiveOutputIds().filter((id) => get(outputs)[id]?.out?.slide?.type === "ppt"),
     clearBackground: (outputId) => clearBackground(outputId),
-    clearSlide: () => clearSlide(),
     resetState: () => presentationData.set({}),
-    chooseWindow: (on) => pptChoosing.set(on),
-    outputName: (id) => get(outputs)[id]?.name || id,
     alert: (message) => {
         alertMessage.set(message)
         activePopup.set("alert")

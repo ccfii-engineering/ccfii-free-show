@@ -159,6 +159,43 @@ describe("WinPowerPoint", () => {
         await expect(third).rejects.toContain("could not start: spawn powershell.exe ENOENT")
     })
 
+    it("accepts a one slide deck whose titles and notes arrive as scalars", async () => {
+        const { win, processes } = setup()
+        const info = win.info()
+        processes[0].reply({ id: processes[0].written[0].id, ok: true, result: { titles: "Only slide", notes: "Only note" } })
+        expect(await info).toMatchObject({ titles: ["Only slide"], notes: ["Only note"] })
+    })
+
+    it("maps a display for a rectangle and sets and restores PowerPoint's slideshow screen", async () => {
+        const { win, processes } = setup()
+        const device = win.displayFor({ x: 3840.2, y: 0, width: 1920, height: 1080 })
+        expect(processes[0].written[0]).toMatchObject({ cmd: "displayFor", args: [3840, 0, 1920, 1080] })
+        processes[0].reply({ id: processes[0].written[0].id, ok: true, result: "\\\\.\\DISPLAY3" })
+        expect(await device).toBe("\\\\.\\DISPLAY3")
+
+        const set = win.setDisplay("\\\\.\\DISPLAY3")
+        processes[0].reply({ id: processes[0].written[1].id, ok: true, result: { previous: "\\\\.\\DISPLAY1" } })
+        expect(await set).toBe("\\\\.\\DISPLAY1")
+
+        const restored = win.restoreDisplay("\\\\.\\DISPLAY1")
+        expect(processes[0].written[2]).toMatchObject({ cmd: "restoreDisplay", args: ["\\\\.\\DISPLAY1"] })
+        processes[0].reply({ id: processes[0].written[2].id, ok: true, result: "ok" })
+        await restored
+
+        // nothing before: the setting is removed again (an empty value)
+        const none = win.restoreDisplay(null)
+        expect(processes[0].written[3].args).toEqual([""])
+        processes[0].reply({ id: processes[0].written[3].id, ok: true, result: "ok" })
+        await none
+    })
+
+    it("returns null for a rectangle on no display", async () => {
+        const { win, processes } = setup()
+        const device = win.displayFor({ x: 99999, y: 0, width: 10, height: 10 })
+        processes[0].reply({ id: processes[0].written[0].id, ok: true, result: null })
+        expect(await device).toBeNull()
+    })
+
     it("round trips notes with quotes, backslashes, curly quotes, accents and emoji as UTF-8", async () => {
         const { win, processes } = setup()
         const notes = ['He said "go" and \\path\\', String.fromCodePoint(0x201c) + "curly" + String.fromCodePoint(0x201d), "se" + String.fromCodePoint(0xf1) + "or", String.fromCodePoint(0x1f600)]

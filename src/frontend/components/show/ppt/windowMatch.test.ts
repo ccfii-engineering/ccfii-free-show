@@ -128,6 +128,35 @@ describe("findSlideshowWindows", () => {
         expect(find([w("PowerPoint Slide Show - [other (FreeShow abc123)]")], "controller-test.pptx").match).toEqual([])
     })
 
+    describe("real Windows captions", () => {
+        const dash = String.fromCharCode(0x2013)
+        const senor = "Se" + String.fromCharCode(0xf1) + "or"
+        const file = `Gratitude Changes v1.2 ${dash} ${senor}'s Deck.pptx`
+        const copy = copyBaseName(file, "tok9")
+
+        it("strips [Read-Only] and the trailing app name and matches the copy file name with its extension", () => {
+            const slideshow = w(`PowerPoint Slide Show - [${copy}.pptx [Read-Only]] - PowerPoint`)
+            const editor = w(`${copy}.pptx [Read-Only] - PowerPoint`)
+            const result = findSlideshowWindows([editor, slideshow], file, "PowerPoint", copy)
+
+            expect(result.match).toEqual([slideshow])
+            expect(result.choices).toEqual([slideshow, editor])
+        })
+
+        it("also matches the original file name (no copy name given) and the name without an extension", () => {
+            const original = w(`PowerPoint Slide Show - [${file} [Read-Only]] - PowerPoint`)
+            const bare = w(`PowerPoint Slide Show - [${copy} [Read-Only]] - PowerPoint`)
+            expect(findSlideshowWindows([original], file, "PowerPoint").match).toEqual([original])
+            expect(findSlideshowWindows([bare], file, "PowerPoint", copy).match).toEqual([bare])
+        })
+
+        it("does not match another launch's copy or another deck", () => {
+            const old = w(`PowerPoint Slide Show - [${copyBaseName(file, "old1")}.pptx [Read-Only]] - PowerPoint`)
+            const other = w("PowerPoint Slide Show - [Other Deck.pptx [Read-Only]] - PowerPoint")
+            expect(findSlideshowWindows([old, other], file, "PowerPoint", copy).match).toEqual([])
+        })
+    })
+
     describe("with this launch's copy name", () => {
         const copy = copyBaseName("deck.pptx", "now123")
         const forCopy = (windows: { id: string; name: string }[]) => findSlideshowWindows(windows, "deck.pptx", "PowerPoint", copy)

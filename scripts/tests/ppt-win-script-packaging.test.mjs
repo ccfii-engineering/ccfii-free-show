@@ -20,7 +20,22 @@ test("the script speaks UTF-8 JSON lines with request ids and never uses ActiveP
     assert.match(text, /\[Console\]::InputEncoding = \$utf8/)
     assert.match(text, /\[Console\]::OutputEncoding = \$utf8/)
     assert.match(text, /UTF8Encoding\(\$false\)/)
-    assert.match(text, /ConvertTo-Json -Compress -Depth 5/)
+    // a piped one element array would collapse to a scalar in PowerShell 5.1
+    assert.match(text, /ConvertTo-Json -InputObject \$response -Compress -Depth 5/)
+    assert.match(text, /\[string\[\]\]/)
     assert.match(text, /id = \$id/)
     assert.ok(!/ActivePresentation/i.test(text.replace(/#.*$/gm, "")), "only comments mention ActivePresentation")
+})
+
+test("the script finds its own presentation and window, and sets the slideshow screen", () => {
+    const text = fs.readFileSync(script, "utf8").replace(/#.*$/gm, "")
+    // never the user's own decks: no indexing of Presentations
+    assert.ok(!/Presentations\s*[(\[]\s*\d/.test(text))
+    assert.match(text, /PPTFrameClass/)
+    assert.match(text, /POWERPNT/)
+    assert.match(text, /DisplayMonitor/)
+    assert.match(text, /SetProcessDPIAware/)
+    assert.match(text, /ShowType = 1/)
+    // Saved is set before Run, so no "Save your changes?" dialog blocks COM
+    assert.ok(text.indexOf("$deck.Saved = -1") < text.indexOf("$settings.Run()"))
 })

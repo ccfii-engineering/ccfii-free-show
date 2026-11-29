@@ -7,20 +7,33 @@ export interface RemotePptState {
     notes: string
     /** the end screen of the show ("End of slideshow"): the next step lets the app leave the show */
     ended?: boolean
+    /** the clicks (animation steps) done on this slide and the total, when the app reports them */
+    click?: number
+    clicks?: number
+    /** a slide transition is running (the position shown is the last real one) */
+    transitioning?: boolean
 }
 
 const MAX_TEXT = 20000
 
-function toText(value: unknown) {
+// notes keep their lines (CR and vertical tab are line breaks), a title is one line
+function toText(value: unknown, kind: "title" | "notes") {
     if (typeof value !== "string") return ""
+    const lines = kind === "notes" ? value.replace(/\r\n|\r|\v/g, "\n") : value.replace(/[\r\n\v]+/g, " ").trim()
     // eslint-disable-next-line no-control-regex
-    return value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").slice(0, MAX_TEXT)
+    return lines.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").slice(0, MAX_TEXT)
 }
 
 // "viewing" while a slideshow runs (seen on real PowerPoint for Mac); "editing", "started", "running" and "closed" mean it is not live
 export function isPptLive(data: any): boolean {
     const state = data?.stat?.state
     return typeof data?.id === "string" && !!data.id && state === "viewing"
+}
+
+function clickInfo(stat: any) {
+    const click = Number(stat?.click)
+    const clicks = Number(stat?.clicks)
+    return Number.isFinite(click) && Number.isFinite(clicks) && clicks > 0 && click >= 0 ? { click, clicks } : {}
 }
 
 /** Reduce the PowerPoint presentation state to what the Remote shows for the current slide. */
@@ -39,5 +52,5 @@ export function toRemotePptState(data: any): RemotePptState | null {
     const titles = Array.isArray(data.info?.titles) ? data.info.titles : []
     const notes = Array.isArray(data.info?.notes) ? data.info.notes : []
 
-    return { id: data.id, position, slides, title: toText(titles[position - 1]), notes: toText(notes[position - 1]) }
+    return { id: data.id, position, slides, title: toText(titles[position - 1], "title"), notes: toText(notes[position - 1], "notes"), ...clickInfo(data.stat), ...(data.stat?.transitioning === true ? { transitioning: true } : {}) }
 }

@@ -50,7 +50,10 @@ function splitSlideshowTitle(title: string): { prefix: string; name: string } | 
     if (!slideshowTitle.test(prefix) && !presenterView.test(prefix)) return null
 
     let name = title.slice(index + length).trim()
+    // Windows: "PowerPoint Slide Show - [<file name with extension> [Read-Only]] - PowerPoint"
+    name = name.replace(/ [-\u2013\u2014] (powerpoint|keynote)$/, "")
     if (name.startsWith("[") && name.endsWith("]")) name = name.slice(1, -1).trim()
+    name = name.replace(/ \[(read-only|schreibgesch\u00fctzt|lecture seule|solo lectura|sola lettura|\u53ea\u8bfb|\u8aad\u307f\u53d6\u308a\u5c02\u7528)\]$/, "")
     return { prefix, name }
 }
 

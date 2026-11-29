@@ -7,6 +7,8 @@ import { closeDeck } from "./closeDeck"
 import { cleanupDeckCopies, createDeckCopy } from "./deckCopy"
 import { compareDeck, readDeckInfo } from "./deckInfo"
 import { MacPowerPoint } from "./macPowerPoint"
+import { chooseProjector } from "./projector"
+import { getProjectorDeps } from "./projectorElectron"
 import { WinPowerPoint } from "./winPowerPoint"
 import { OutputHelper } from "../OutputHelper"
 import { OutputValues } from "../helpers/OutputValues"
@@ -31,6 +33,10 @@ interface Deck {
     first(): Promise<any>
     last(): Promise<any>
     end(): void
+    /** Windows: the display (device name) that holds a rectangle, PowerPoint's slideshow monitor, and putting it back */
+    displayFor?(rect: { x: number; y: number; width: number; height: number }): Promise<string | null>
+    setDisplay?(device: string): Promise<string | null>
+    restoreDisplay?(previous: string | null): Promise<unknown>
     /** app quit: ends the connector process (Windows) */
     dispose?(immediate?: boolean): Promise<void>
 }
@@ -49,6 +55,7 @@ function sendClearedState() {
     lastInfo = emptyInfo
     if (stateUpdater) clearTimeout(stateUpdater)
     publish({})
+    void releaseProjector()
 }
 
 // every state carries the launch token of the app that started this deck, so the app can ignore states of other launches
@@ -57,12 +64,88 @@ function publish(state: { id?: string; stat?: any; info?: any }) {
     sendToMain(ToMain.PRESENTATION_STATE, { ...state, token: launchToken } as any)
 }
 
+// While a deck runs PowerPoint replaces FreeShow on the projector: the output windows on that display lose "always on top" so
+// PowerPoint is in front, and PowerPoint's slideshow monitor is set to that display. Both are put back when the show ends.
 let alwaysOnTopDisabled: string[] = []
+let launchOutputId = ""
+let displayShow: Deck | null = null
+let previousDisplay: string | null = null
+let displayChanged = false
+let releasing: Promise<void> | null = null
+
+/** Pick the projector, set PowerPoint's monitor and put FreeShow's output behind it. false (after an alert) when it cannot be done. */
+async function takeProjector(show: Deck): Promise<boolean> {
+    // only the Windows connector can place the show; macOS keeps PowerPoint's own choice
+    if (!show.displayFor || !show.setDisplay) return true
+
+    const choice = chooseProjector(launchOutputId || undefined, getProjectorDeps())
+    if (!choice.ok) {
+        sendToMain(ToMain.ALERT, choice.reason)
+        return false
+    }
+
+    let device: string | null = null
+    try {
+        device = await show.displayFor(choice.rect)
+    } catch (err) {
+        console.error("DISPLAY", err)
+    }
+    if (!device) {
+        sendToMain(ToMain.ALERT, "The screen of the output could not be determined, so the presentation was not started.")
+        return false
+    }
+
+    try {
+        previousDisplay = (await show.setDisplay(device)) ?? null
+        displayShow = show
+        displayChanged = true
+    } catch (err) {
+        console.error("DISPLAY", err)
+        sendToMain(ToMain.ALERT, "PowerPoint's slideshow screen could not be set: " + String(err))
+        return false
+    }
+
+    // PowerPoint must be in front of FreeShow's output on the projector
+    OutputHelper.getAllOutputs().forEach((output) => {
+        if (!choice.outputIds.includes(output.id) || !output.window.isAlwaysOnTop() || alwaysOnTopDisabled.includes(output.id)) return
+        OutputValues.updateValue({ id: output.id, key: "alwaysOnTop", value: false })
+        alwaysOnTopDisabled.push(output.id)
+    })
+    return true
+}
+
+/** The show ended, stopped, was cleared or the app quits: FreeShow's outputs go back on top and PowerPoint's monitor is restored. */
+function releaseProjector(): Promise<void> {
+    if (releasing) return releasing
+
+    const ids = alwaysOnTopDisabled
+    alwaysOnTopDisabled = []
+    ids.forEach((id) => OutputValues.updateValue({ id, key: "alwaysOnTop", value: true }))
+
+    if (!displayChanged) return Promise.resolve()
+    const show = displayShow
+    const previous = previousDisplay
+    displayChanged = false
+    displayShow = null
+    previousDisplay = null
+
+    releasing = (async () => {
+        try {
+            await show?.restoreDisplay?.(previous)
+        } catch (err) {
+            console.info("Could not restore the slideshow screen", err)
+        } finally {
+            releasing = null
+        }
+    })()
+    return releasing
+}
+
 let starting = false
 // a start or stop that arrives while a start is running is kept and run when it ends, never dropped
-let pendingStart: { path: string; program: string; token?: string } | null = null
+let pendingStart: { path: string; program: string; token?: string; outputId?: string } | null = null
 let stopQueued = false
-export async function startSlideshow(data: { path: string; program: string; token?: string }) {
+export async function startSlideshow(data: { path: string; program: string; token?: string; outputId?: string }) {
     if (closing || starting) {
         // kept and run when the current start or close ends
         pendingStart = data
@@ -77,6 +160,7 @@ export async function startSlideshow(data: { path: string; program: string; toke
     }
     starting = true
     stopQueued = false
+    launchOutputId = data.outputId || ""
 
     try {
         await initPresentation(
@@ -103,14 +187,6 @@ export async function startSlideshow(data: { path: string; program: string; toke
         stopQueued = false
         stopSlideshow()
     }
-
-    if (alwaysOnTopDisabled.length) return
-    OutputHelper.getAllOutputs().forEach((output) => {
-        if (output.window.isAlwaysOnTop()) {
-            OutputValues.updateValue({ id: output.id, key: "alwaysOnTop", value: false })
-            alwaysOnTopDisabled.push(output.id)
-        }
-    })
 }
 
 let closing = false
@@ -134,7 +210,9 @@ function stopSlideshow() {
         })
     // .done()
 
-    function end() {
+    async function end() {
+        // FreeShow's outputs go back on top and PowerPoint's slideshow screen is restored while the connector still runs
+        await releaseProjector()
         try {
             currentSlideshow!.end()
         } catch (err) {
@@ -153,13 +231,6 @@ function stopSlideshow() {
             pendingStart = null
             void startSlideshow(next)
         }
-
-        setTimeout(() => {
-            alwaysOnTopDisabled.forEach((id) => {
-                OutputValues.updateValue({ id, key: "alwaysOnTop", value: true })
-            })
-            alwaysOnTopDisabled = []
-        })
     }
 }
 
@@ -170,6 +241,9 @@ let loadedPath = ""
 async function initPresentation(path: string, program = "powerpoint") {
     generation++
     lastInfo = emptyInfo
+    lastKnownPosition = 1
+    lastRawPosition = null
+    lastStepAt = 0
     if (currentSlideshow) {
         try {
             await currentSlideshow.stop()
@@ -278,6 +352,16 @@ async function initPresentation(path: string, program = "powerpoint") {
 
     openedPresentation = path
 
+    // PowerPoint replaces FreeShow on the projector: choose that display first, never start on another one
+    if (!(await takeProjector(currentSlideshow))) {
+        await closeCopy(currentSlideshow, program, copyPath)
+        loadedPath = ""
+        starting = false
+        openedPresentation = ""
+        sendClearedState()
+        return
+    }
+
     try {
         await currentSlideshow.start()
     } catch (err) {
@@ -367,6 +451,48 @@ async function verifyDeck(copyPath: string) {
 // prevent rapid changes
 let navigationTimeout: NodeJS.Timeout | null = null
 const navigationWait = 50
+// positions of the running show: the last real one is kept for display while PowerPoint reads 0 during a transition
+let lastKnownPosition = 1
+let lastRawPosition: number | null = null
+let lastStepAt = 0
+
+/**
+ * What PowerPoint reports while viewing: the end screen (position slides + 1 or State 5, or a null position) is `ended`, and
+ * position 0 is a transition (about 1.7 s long) that keeps the last known position for display.
+ */
+export function normalizeStat(stat: any) {
+    if (!stat || stat.state !== "viewing") return stat
+
+    const slides = Number(stat.slides)
+    const raw = stat.position === null || stat.position === undefined ? null : Number(stat.position)
+    lastRawPosition = raw
+    if (stat.ended === true || raw === null || (Number.isFinite(slides) && slides > 0 && raw > slides)) return { ...stat, position: null, ended: true, transitioning: false }
+    if (raw === 0 || stat.transitioning === true) return { ...stat, position: lastKnownPosition, transitioning: true }
+
+    lastKnownPosition = raw
+    return { ...stat, transitioning: false }
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+// A Next or Previous sent during a transition is swallowed by PowerPoint: wait (stat every 150 ms, at most 2.5 s) until the
+// position is not 0 again. Several presses that arrive meanwhile are dropped by `navigating`, so they collapse into one.
+async function waitForStablePosition(show: Deck) {
+    if (lastRawPosition !== 0 && Date.now() - lastStepAt >= 2000) return
+
+    const deadline = Date.now() + 2500
+    while (Date.now() < deadline) {
+        try {
+            const answer = await withTimeout(show.stat())
+            lastRawPosition = answer?.position === null || answer?.position === undefined ? null : Number(answer.position)
+        } catch {
+            return
+        }
+        if (lastRawPosition !== 0) return
+        await sleep(150)
+    }
+}
+
 let navigating = false
 async function navigate(step: (show: Deck) => Promise<unknown>) {
     // set before the await so a second call during it is ignored
@@ -374,7 +500,9 @@ async function navigate(step: (show: Deck) => Promise<unknown>) {
     navigating = true
 
     try {
+        await waitForStablePosition(currentSlideshow!)
         await step(currentSlideshow!)
+        lastStepAt = Date.now()
     } finally {
         navigating = false
         navigationTimeout = setTimeout(() => {
@@ -454,8 +582,9 @@ async function updateState() {
     }
     if (session !== generation) return
 
-    // the end screen ("End of slide show, click to exit") reports a null position while still viewing
-    if (stat?.state === "viewing" && stat.position === null) stat = { ...stat, ended: true }
+    stat = normalizeStat(stat)
+    // the show is over (it ended or was left): FreeShow's outputs go back on top and PowerPoint's screen is restored
+    if (stat?.state !== "viewing") void releaseProjector()
 
     // go live with the position first: titles and notes can fail (e.g. on Windows a quote in a note breaks the connector's JSON; on macOS the package drops curly quotes and emoji)
     publish({ id, stat, info: lastInfo })
@@ -478,8 +607,13 @@ async function updateState() {
 // titles and notes are read by index, so they must always be arrays
 export function normalizeInfo(info: any) {
     const data = info && typeof info === "object" ? info : {}
-    const list = (value: unknown) => (Array.isArray(value) ? value.map((text) => (typeof text === "string" ? text : "")) : [])
-    return { ...data, titles: list(data.titles), notes: list(data.notes) }
+    // notes come with CR line breaks, titles can have a vertical tab (Shift+Enter): notes keep their lines, titles become one line
+    const list = (value: unknown, clean: (text: string) => string) => (Array.isArray(value) ? value.map((text) => (typeof text === "string" ? clean(text) : "")) : typeof value === "string" ? [clean(value)] : [])
+    return {
+        ...data,
+        titles: list(data.titles, (text) => text.replace(/[\r\n\v]+/g, " ").trim()),
+        notes: list(data.notes, (text) => text.replace(/\r\n|\r|\v/g, "\n"))
+    }
 }
 
 /**
@@ -490,6 +624,10 @@ export function normalizeInfo(info: any) {
 export async function shutdownPresentation(immediate = false) {
     if (stateUpdater) clearTimeout(stateUpdater)
     generation++
+
+    // FreeShow's outputs go back on top and PowerPoint's slideshow screen is restored, while the connector still runs
+    const released = releaseProjector()
+    if (!immediate) await released
 
     const show = currentSlideshow
     currentSlideshow = null

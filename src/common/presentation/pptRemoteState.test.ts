@@ -51,4 +51,16 @@ describe("toRemotePptState", () => {
     it("caps very long notes", () => {
         expect(toRemotePptState({ ...data, info: { titles: [], notes: ["", "x".repeat(50000)] } })?.notes.length).toBe(20000)
     })
+
+    it("reports the click index and count, and a running transition", () => {
+        const state = toRemotePptState({ ...data, stat: { state: "viewing", position: 2, slides: 3, click: 1, clicks: 3, transitioning: true } })
+        expect(state).toMatchObject({ click: 1, clicks: 3, transitioning: true })
+        expect(toRemotePptState({ ...data, stat: { state: "viewing", position: 2, slides: 3, click: 0, clicks: 0 } })).not.toHaveProperty("clicks")
+    })
+
+    it("turns CR and vertical tab into line breaks in notes and spaces in titles", () => {
+        const state = toRemotePptState({ ...data, stat: { state: "viewing", position: 1, slides: 3 }, info: { titles: ["Sunday\u000bService"], notes: ["one\rtwo\u000bthree"] } })
+        expect(state?.title).toBe("Sunday Service")
+        expect(state?.notes).toBe("one\ntwo\nthree")
+    })
 })

@@ -86,7 +86,6 @@
             // choosing a window again, even the same one, opens the capture again and waits for its frame again
             pickCount++
             pptChoosing.set(false)
-            pptLaunch.retryFrames()
         }
 
         // save chosen screen in project item

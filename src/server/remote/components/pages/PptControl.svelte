@@ -15,6 +15,9 @@
     <header>
         <span class="count">{state ? (state.ended ? "End" : `${state.position} / ${state.slides}`) : "- / -"}</span>
         <h2>{state?.title || slide?.name || ""}</h2>
+        {#if state?.clicks && !state.ended}
+            <span class="clicks">Click {Math.min(state.click ?? 0, state.clicks)} of {state.clicks}</span>
+        {/if}
     </header>
 
     <section class="notes" aria-label="Speaker notes">
@@ -58,6 +61,10 @@
         font-weight: 700;
         font-variant-numeric: tabular-nums;
         color: var(--operator-amber, var(--secondary));
+    }
+    .clicks {
+        font-size: 1rem;
+        color: var(--operator-muted, inherit);
     }
     h2 {
         margin: 0;

@@ -13,10 +13,32 @@ $reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), $utf
 $writer = New-Object System.IO.StreamWriter([Console]::OpenStandardOutput(), $utf8)
 $writer.AutoFlush = $true
 
+Add-Type -AssemblyName System.Windows.Forms
 Add-Type -Namespace FreeShow -Name Win32 -MemberDefinition @"
-[System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
-public static extern int GetWindowText(System.IntPtr hWnd, System.Text.StringBuilder text, int count);
+public delegate bool EnumProc(System.IntPtr hWnd, System.IntPtr lParam);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc proc, System.IntPtr lParam);
+[System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] public static extern int GetClassName(System.IntPtr hWnd, System.Text.StringBuilder text, int count);
+[System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] public static extern int GetWindowText(System.IntPtr hWnd, System.Text.StringBuilder text, int count);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr hWnd, out uint pid);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+// "pid|class|title" of every top level window, so PowerShell does not need a delegate
+public static System.Collections.Generic.List<string> Windows() {
+    var list = new System.Collections.Generic.List<string>();
+    EnumWindows(delegate (System.IntPtr hWnd, System.IntPtr lParam) {
+        var cls = new System.Text.StringBuilder(256);
+        GetClassName(hWnd, cls, 256);
+        var title = new System.Text.StringBuilder(512);
+        GetWindowText(hWnd, title, 512);
+        uint pid;
+        GetWindowThreadProcessId(hWnd, out pid);
+        list.Add(pid + "|" + cls + "|" + title);
+        return true;
+    }, System.IntPtr.Zero);
+    return list;
+}
 "@
+# physical pixel coordinates, the same as Electron's screen.dipToScreenRect
+try { [void][FreeShow.Win32]::SetProcessDPIAware() } catch {}
 
 $script:app = $null
 $script:deck = $null
@@ -57,13 +79,52 @@ function Get-Text($text) {
     return ([string]$text) -replace "\s+", " "
 }
 
+# The caption of the slide show window of our copy. SlideShowWindow.HWND reads 0 from PowerShell and Caption is empty, so the window
+# is found by class PPTFrameClass, owner process POWERPNT, and a title like "PowerPoint Slide Show - [<our copy>...": the editor window
+# of the same copy has no "[" right before the file name.
 function Get-Caption($deck) {
     try {
-        $handle = [System.IntPtr]$deck.SlideShowWindow.HWND
-        $builder = New-Object System.Text.StringBuilder 512
-        [void][FreeShow.Win32]::GetWindowText($handle, $builder, 512)
-        return $builder.ToString()
-    } catch { return "" }
+        $name = [System.IO.Path]::GetFileNameWithoutExtension([string]$deck.FullName)
+        $pattern = "- \[" + [regex]::Escape($name)
+        $owners = @{}
+        foreach ($process in (Get-Process -Name POWERPNT -ErrorAction SilentlyContinue)) { $owners[[uint32]$process.Id] = $true }
+        foreach ($entry in [FreeShow.Win32]::Windows()) {
+            $parts = $entry.Split("|", 3)
+            if ($parts.Count -lt 3 -or $parts[1] -ne "PPTFrameClass") { continue }
+            if (-not $owners.ContainsKey([uint32]$parts[0])) { continue }
+            if ($parts[2] -match $pattern) { return $parts[2] }
+        }
+    } catch {}
+    return ""
+}
+
+# the display whose area holds the middle of this rectangle (x, y, width, height in physical pixels): its device name, like \\.\DISPLAY3
+function Invoke-Command-DisplayFor($x, $y, $width, $height) {
+    $centerX = [int]$x + [int]([int]$width / 2)
+    $centerY = [int]$y + [int]([int]$height / 2)
+    foreach ($screen in [System.Windows.Forms.Screen]::AllScreens) {
+        if ($screen.Bounds.Contains($centerX, $centerY)) { return $screen.DeviceName }
+    }
+    return $null
+}
+
+$script:optionsKey = "HKCU:\Software\Microsoft\Office\16.0\PowerPoint\Options"
+
+# PowerPoint's slideshow monitor: returns the value it had, so the caller can put it back
+function Invoke-Command-SetDisplay($device) {
+    $previous = $null
+    try { $previous = (Get-ItemProperty -Path $script:optionsKey -Name DisplayMonitor -ErrorAction Stop).DisplayMonitor } catch {}
+    if (-not (Test-Path $script:optionsKey)) { New-Item -Path $script:optionsKey -Force | Out-Null }
+    Set-ItemProperty -Path $script:optionsKey -Name DisplayMonitor -Value ([string]$device) -Type String
+    return @{ previous = $previous }
+}
+
+# an empty value removes the setting again (PowerPoint had none before)
+function Invoke-Command-RestoreDisplay($previous) {
+    if (-not (Test-Path $script:optionsKey)) { return "ok" }
+    if ($previous) { Set-ItemProperty -Path $script:optionsKey -Name DisplayMonitor -Value ([string]$previous) -Type String }
+    else { Remove-ItemProperty -Path $script:optionsKey -Name DisplayMonitor -ErrorAction SilentlyContinue }
+    return "ok"
 }
 
 function Invoke-Command-Boot {
@@ -85,30 +146,39 @@ function Invoke-Command-Start($path) {
     $deck = Get-Deck $path
     $settings = $deck.SlideShowSettings
     $settings.RangeType = 1
+    # ppShowTypeSpeaker = 1: a normal full screen show on the monitor chosen in Options, no Presenter View
+    $settings.ShowType = 1
     $settings.ShowPresenterView = 0
+    # a changed setting would ask "Save your changes?" when the show ends and block COM
+    $deck.Saved = -1
     $null = $settings.Run()
     return "ok"
 }
 
+# one of PowerPoint's own states for the slide show: 1 running, 5 done (the end screen)
 function Invoke-Command-Stat($path) {
     $app = Get-App
     if (-not $app) { return @{ state = "closed"; position = 0; slides = 0 } }
     $deck = $null
-    try { $deck = Get-Deck $path } catch { return @{ state = "running"; position = 0; slides = 0 } }
-    $slides = $deck.Slides.Count
+    try { $deck = Get-Deck $path } catch { return @{ state = "closed"; position = 0; slides = 0 } }
+
+    $slides = 0
+    try { $slides = $deck.Slides.Count } catch { $script:deck = $null; return @{ state = "closed"; position = 0; slides = 0 } }
 
     $view = $null
     try { $view = $deck.SlideShowWindow.View } catch {}
     if ($view) {
-        # ppSlideShowDone = 5 is the end screen ("End of slide show, click to exit")
-        $ended = ($view.State -eq 5)
-        $steps = $null; $click = $null
-        try { $steps = $view.GetClickCount(); $click = $view.GetClickIndex() } catch {}
-        $position = $null
-        if (-not $ended) { $position = $view.CurrentShowPosition }
-        return @{ state = "viewing"; position = $position; slides = $slides; steps = $steps; click = $click; ended = $ended; caption = (Get-Caption $deck) }
+        $position = 0; $viewState = 0
+        try { $position = [int]$view.CurrentShowPosition; $viewState = [int]$view.State } catch {}
+        # the end screen is position slides + 1 with State 5 and the window stays open; position 0 is a transition (about 1.7 s)
+        $ended = ($viewState -eq 5 -or $position -gt $slides)
+        $click = $null; $clicks = $null
+        try { $clicks = [int]$view.GetClickCount(); $click = [int]$view.GetClickIndex() } catch {}
+        return @{ state = "viewing"; position = $position; slides = $slides; click = $click; clicks = $clicks; ended = $ended; transitioning = (-not $ended -and $position -eq 0); caption = (Get-Caption $deck) }
     }
 
+    # no show: nothing is left to save (a show that ended or was stopped changes the file's state)
+    try { $deck.Saved = -1 } catch {}
     $position = 1
     try { $position = $app.ActiveWindow.Selection.SlideRange.SlideIndex } catch {}
     return @{ state = "editing"; position = $position; slides = $slides }
@@ -138,7 +208,8 @@ function Invoke-Command-Info($path) {
         }
         [void]$notes.Add($note.Trim())
     }
-    return @{ titles = @($titles); notes = @($notes) }
+    # explicit string arrays: PowerShell 5.1 turns a one element array into a scalar
+    return @{ titles = [string[]]$titles.ToArray(); notes = [string[]]$notes.ToArray() }
 }
 
 function Invoke-Command-Next($path) { (Get-View (Get-Deck $path)).Next(); return "ok" }
@@ -176,11 +247,14 @@ while ($true) {
             "stat" { Invoke-Command-Stat $path }
             "info" { Invoke-Command-Info $path }
             "close" { Invoke-Command-Close $path }
+            "displayFor" { Invoke-Command-DisplayFor $request.args[0] $request.args[1] $request.args[2] $request.args[3] }
+            "setDisplay" { Invoke-Command-SetDisplay $path }
+            "restoreDisplay" { Invoke-Command-RestoreDisplay $path }
             default { throw "Unknown command: $($request.cmd)" }
         }
         $response = @{ id = $id; ok = $true; result = $result }
     } catch {
         $response = @{ id = $id; ok = $false; error = [string]$_.Exception.Message }
     }
-    $writer.WriteLine(($response | ConvertTo-Json -Compress -Depth 5))
+    $writer.WriteLine((ConvertTo-Json -InputObject $response -Compress -Depth 5))
 }
