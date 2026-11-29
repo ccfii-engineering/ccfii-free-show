@@ -40,11 +40,24 @@ describe("display recovery", () => {
 
         const file = path.join(root, "c.json")
         await saveDisplayState(file, { original: "x" })
-        await recoverDisplay(file, async () => {
-            throw new Error("boom")
-        })
-        expect(fs.existsSync(file)).toBe(false)
-        expect(await readDisplayState(file)).toBeNull()
         await clearDisplayState(file)
+    })
+
+    it("keeps the file after a failed restore and removes it after a later success", async () => {
+        const file = path.join(root, "d.json")
+        await saveDisplayState(file, { original: "\\\\.\\DISPLAY1" })
+
+        // a transient failure: nothing is thrown, the file stays for the next start
+        expect(
+            await recoverDisplay(file, async () => {
+                throw new Error("connector down")
+            })
+        ).toBe(false)
+        expect(await readDisplayState(file)).toEqual({ original: "\\\\.\\DISPLAY1" })
+
+        const restore = vi.fn(async () => {})
+        expect(await recoverDisplay(file, restore)).toBe(true)
+        expect(restore).toHaveBeenCalledWith("\\\\.\\DISPLAY1")
+        expect(fs.existsSync(file)).toBe(false)
     })
 })

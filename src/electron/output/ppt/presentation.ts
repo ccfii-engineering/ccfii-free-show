@@ -64,6 +64,8 @@ export function getPresentationApplications() {
 
 // tell the app there is no live deck, so controls and the Remote stop using old state
 function sendClearedState() {
+    // the session of this launch is over, by any route (failed start, Stop, Clear, replacement, quit)
+    sessionState = "ended"
     generation++
     lastInfo = emptyInfo
     if (stateUpdater) clearTimeout(stateUpdater)
@@ -73,6 +75,8 @@ function sendClearedState() {
 
 // every state carries the launch token of the app that started this deck, so the app can ignore states of other launches
 let launchToken = ""
+// One way only: booting -> live -> ended. A session that ended can never become live again, whatever a later poll reports.
+let sessionState: "idle" | "booting" | "live" | "ended" = "idle"
 function publish(state: { id?: string; stat?: any; info?: any }) {
     sendToMain(ToMain.PRESENTATION_STATE, { ...state, token: launchToken } as any)
 }
@@ -173,6 +177,7 @@ export async function startSlideshow(data: { path: string; program: string; toke
         return
     }
     launchToken = data.token || ""
+    sessionState = "booting"
     if (isKeynote(data.program, data.path)) {
         sendToMain(ToMain.ALERT, KEYNOTE_UNSUPPORTED)
         sendClearedState()
@@ -521,8 +526,22 @@ async function confirmShowGone(show: Deck | null) {
             await sleep(500)
         }
     }
-    sendToMain(ToMain.ALERT, "PowerPoint is still on the projector; close it or press Esc on the PC")
+    sendToMain(ToMain.ALERT, "PowerPoint may still be on the projector; press Esc on the PC")
     await sleep(3000)
+}
+
+/** Best effort: stop a show that should not be running and close our copy. FreeShow stays on top. Checked again in 5 s. */
+async function stopStrayShow(show: Deck, session: number) {
+    try {
+        await withTimeout(show.stop())
+    } catch {
+        // asked again at the next poll
+    }
+    if (session !== generation) return
+    if (loadedPath) await closeCopy(show, "powerpoint", loadedPath)
+    if (session !== generation) return
+    if (stateUpdater) clearTimeout(stateUpdater)
+    stateUpdater = setTimeout(updateState, 5000)
 }
 
 /** The connector died or polls fail while a deck runs: respawn (the next request does it) and attach by path for about 5 s. */
@@ -646,8 +665,10 @@ async function updateState() {
             return
         }
         if (session !== generation) return
+        // the show cannot be confirmed: this session is over for good, FreeShow goes back on top
+        sessionState = "ended"
         void releaseProjector()
-        // the app does not answer: the deck is not live, but keep polling so the state returns when it does
+        // keep polling: a show that is still there is stopped, never published as live again
         publish({})
         if (stateUpdater) clearTimeout(stateUpdater)
         stateUpdater = setTimeout(updateState, 5000)
@@ -656,6 +677,18 @@ async function updateState() {
     if (session !== generation) return
 
     stat = normalizeStat(stat)
+
+    if (stat?.state === "viewing") {
+        if (sessionState === "ended") {
+            // a show of an ended session is showing again (it came back after a reconnect, or Stop did not work): stop it, never publish it as live
+            await stopStrayShow(show, session)
+            return
+        }
+        if (sessionState === "booting") sessionState = "live"
+    } else if (sessionState === "live") {
+        sessionState = "ended"
+    }
+
     // the show is over (it ended or was left): FreeShow's outputs go back on top and PowerPoint's screen is restored
     if (stat?.state !== "viewing") void releaseProjector()
 
@@ -700,19 +733,11 @@ export async function shutdownPresentation(immediate = false) {
 
     const show = currentSlideshow
 
-    // 1. stop the show and close our own copy, within a short time (not on will-quit, there is no time left)
+    // 1. stop the show, then close our own copy: each step is sent with its own short timeout, so Close is always sent
+    sessionState = "ended"
     if (show && !immediate) {
-        await Promise.race([
-            (async () => {
-                try {
-                    await show.stop()
-                } catch {
-                    // not running
-                }
-                if (loadedPath) await closeCopy(show, "powerpoint", loadedPath)
-            })(),
-            sleep(2500)
-        ])
+        await Promise.race([show.stop().catch(() => {}), sleep(1500)])
+        if (loadedPath) await Promise.race([closeCopy(show, "powerpoint", loadedPath), sleep(1500)])
     }
 
     // 2. FreeShow's outputs go back on top and PowerPoint's slideshow screen is restored, while the connector still runs

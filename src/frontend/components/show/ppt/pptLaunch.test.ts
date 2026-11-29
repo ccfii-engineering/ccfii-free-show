@@ -140,7 +140,7 @@ describe("pptLaunch", () => {
         expect(deckNeedsStop(false, { id: "deck.pptx", stat: { state: "editing" } })).toBe(false)
     })
 
-    it("goes idle when the show ends or stops answering, keeps the slide, and takes data back when it answers again", () => {
+    it("goes idle when the show ends or stops answering, and a live state after that is never accepted", () => {
         t.launch.launch("deck.pptx", "PowerPoint", "Deck")
         t.launch.onState(state("t1"))
 
@@ -148,8 +148,31 @@ describe("pptLaunch", () => {
         expect(t.launch.phase()).toBe("idle")
         expect(t.fx.stop).not.toHaveBeenCalled()
 
-        expect(t.launch.onState(state("t1"))).toBe(true)
-        expect(t.launch.onState(state("other"))).toBe(false)
+        // the show came back (after a reconnect): it is not made live again, it is stopped
+        expect(t.launch.onState(state("t1"))).toBe(false)
+        expect(t.fx.stop).toHaveBeenCalledTimes(1)
+        expect(t.launch.phase()).toBe("idle")
+        expect(t.fx.showSlide).toHaveBeenCalledTimes(1)
+    })
+
+    it("asks Electron to stop a live show of an unknown or ended token when no launch runs", () => {
+        expect(t.launch.onState(state("unknown"))).toBe(false)
+        expect(t.fx.stop).toHaveBeenCalledTimes(1)
+
+        t.launch.launch("deck.pptx", "PowerPoint", "Deck")
+        t.launch.cancel()
+        t.fx.stop.mockClear()
+        expect(t.launch.onState(state("t1"))).toBe(false)
+        expect(t.fx.stop).toHaveBeenCalledTimes(1)
+    })
+
+    it("ignores, without stopping, a live state of another token while a launch is running", () => {
+        t.launch.launch("deck.pptx", "PowerPoint", "Deck")
+        expect(t.launch.onState(state("old"))).toBe(false)
+        t.launch.onState(state("t1"))
+        expect(t.launch.onState(state("old"))).toBe(false)
+        expect(t.fx.stop).not.toHaveBeenCalled()
+        expect(t.launch.phase()).toBe("onAir")
     })
 
     it("cancels only when another deck is shown", () => {

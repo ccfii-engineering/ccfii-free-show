@@ -41,8 +41,11 @@ function stageStateFor(state: RemotePptState | null, connection: any) {
     const outputsData = get(outputs)
     // the same output rule as the Stage renderer, matched by output id
     const layoutOutputId = resolveStageOutputId(layout, outputsData, getFirstOutput()?.id)
-    const slide = (outputsData[layoutOutputId] as any)?.out?.slide
-    const deckOutputId = state && slide?.type === "ppt" && slide.id === state.id ? layoutOutputId : ""
+    const output = outputsData[layoutOutputId] as any
+    const slide = output?.out?.slide
+    // the deck counts only on an enabled output whose ppt slide belongs to the current live launch (an old slide left on another output does not)
+    const liveToken = get(presentationData)?.token
+    const deckOutputId = state && output?.enabled !== false && slide?.type === "ppt" && slide.id === state.id && !!liveToken && slide.launchToken === liveToken ? layoutOutputId : ""
     return pptStateForStageLayout(state, layout, deckOutputId, layoutOutputId)
 }
 

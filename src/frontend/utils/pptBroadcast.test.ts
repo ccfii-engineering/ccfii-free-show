@@ -14,14 +14,14 @@ beforeEach(() => {
     ;(globalThis as any).window = { api: { send } }
     remotePassword.set("secret")
     first.id = "o1"
-    setOutputs({ o1: { id: "o1", enabled: true, out: { slide: { type: "ppt", id: "deck.pptx" } } }, o2: { id: "o2", enabled: true, out: {} } } as never)
+    setOutputs({ o1: { id: "o1", enabled: true, out: { slide: { type: "ppt", id: "deck.pptx", launchToken: "t1" } } }, o2: { id: "o2", enabled: true, out: {} } } as never)
     stageShows.set({
         speaker: { name: "Speaker", password: "pw", settings: { output: "o1" }, items: { notes: { type: "slide_notes", enabled: true }, number: { type: "slide_tracker", enabled: true } } },
         lobby: { name: "Lobby", settings: { output: "o1" }, items: { clock: { type: "clock", enabled: true }, text: { type: "slide_text", enabled: true } } },
         blank: { name: "Blank", settings: { output: "o1" }, items: { clock: { type: "clock", enabled: true } } },
         other: { name: "Other output", settings: { output: "o2" }, items: { notes: { type: "slide_notes", enabled: true } } }
     } as never)
-    presentationData.set({ id: "deck.pptx", stat: { state: "viewing", position: 1, slides: 2 }, info: { titles: ["T"], notes: ["private note"] } })
+    presentationData.set({ id: "deck.pptx", token: "t1", stat: { state: "viewing", position: 1, slides: 2 }, info: { titles: ["T"], notes: ["private note"] } })
 })
 
 describe("PPT_STATE broadcast", () => {
@@ -99,7 +99,7 @@ describe("PPT_STATE broadcast", () => {
     })
 
     it("a default layout follows the first output by name: the deck on another output sends it nothing", () => {
-        setOutputs({ aa: { id: "aa", enabled: true, name: "Z last", out: { slide: { type: "ppt", id: "deck.pptx" } } }, zz: { id: "zz", enabled: true, name: "A first", out: {} } } as never)
+        setOutputs({ aa: { id: "aa", enabled: true, name: "Z last", out: { slide: { type: "ppt", id: "deck.pptx", launchToken: "t1" } } }, zz: { id: "zz", enabled: true, name: "A first", out: {} } } as never)
         first.id = "zz"
         stageShows.set({ lobby: { name: "Lobby", settings: {}, items: { notes: { type: "slide_notes", enabled: true } } } } as never)
         connections.set({ STAGE: { lobby: { active: "lobby" } } } as never)
@@ -108,9 +108,33 @@ describe("PPT_STATE broadcast", () => {
         expect(send.mock.calls[0][1].data).toBeNull()
 
         // the deck on the first output reaches it
-        setOutputs({ aa: { id: "aa", enabled: true, name: "Z last", out: {} }, zz: { id: "zz", enabled: true, name: "A first", out: { slide: { type: "ppt", id: "deck.pptx" } } } } as never)
+        setOutputs({ aa: { id: "aa", enabled: true, name: "Z last", out: {} }, zz: { id: "zz", enabled: true, name: "A first", out: { slide: { type: "ppt", id: "deck.pptx", launchToken: "t1" } } } } as never)
         send.mockClear()
         sendPptStateToAuthorized()
         expect(send.mock.calls[0][1].data.notes).toBe("private note")
+    })
+
+    it("sends nothing to a layout whose output is disabled or shows an old slide of an earlier launch", () => {
+        // output A (disabled) kept the ppt slide of an old launch, the same file was restarted and now runs on B
+        stageShows.set({
+            onA: { name: "A", settings: { output: "a" }, items: { notes: { type: "slide_notes", enabled: true } } },
+            onB: { name: "B", settings: { output: "b" }, items: { notes: { type: "slide_notes", enabled: true } } }
+        } as never)
+        setOutputs({
+            a: { id: "a", enabled: false, name: "A", out: { slide: { type: "ppt", id: "deck.pptx", launchToken: "old" } } },
+            b: { id: "b", enabled: true, name: "B", out: { slide: { type: "ppt", id: "deck.pptx", launchToken: "t1" } } }
+        } as never)
+        connections.set({ STAGE: { a: { active: "onA" }, b: { active: "onB" } } } as never)
+
+        sendPptStateToAuthorized()
+        const byId = Object.fromEntries(send.mock.calls.map((c) => [c[1].id, c[1].data]))
+        expect(byId.a).toBeNull()
+        expect(byId.b?.notes).toBe("private note")
+
+        // an old slide of an earlier launch (other token) on an enabled output gets nothing either
+        send.mockClear()
+        setOutputs({ a: { id: "a", enabled: true, name: "A", out: { slide: { type: "ppt", id: "deck.pptx", launchToken: "old" } } }, b: { id: "b", enabled: true, name: "B", out: {} } } as never)
+        sendPptStateToAuthorized()
+        expect(send.mock.calls.every((c) => c[1].data === null)).toBe(true)
     })
 })

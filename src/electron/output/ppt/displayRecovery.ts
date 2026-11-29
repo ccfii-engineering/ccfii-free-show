@@ -30,7 +30,7 @@ export async function readDisplayState(file: string): Promise<DisplayState | nul
     }
 }
 
-/** App start: a file left behind means the last session ended with PowerPoint's screen changed (a crash): restore it. */
+/** App start: a file left behind means the last session ended with PowerPoint's screen changed (a crash): restore it. The file goes only after a successful restore. */
 export async function recoverDisplay(file: string, restore: (original: string | null) => Promise<unknown>) {
     const state = await readDisplayState(file)
     if (!state) return false
@@ -38,7 +38,9 @@ export async function recoverDisplay(file: string, restore: (original: string | 
     try {
         await restore(state.original)
     } catch (err) {
+        // the file stays, the next app start tries again
         console.info("Could not restore the slideshow screen", err)
+        return false
     }
     await clearDisplayState(file)
     return true

@@ -255,7 +255,7 @@ describe("state updates", () => {
         }
     })
 
-    it("clears the state when stat() fails, keeps polling, and goes live again on recovery", async () => {
+    it("clears the state when stat() fails and keeps polling, but a show that comes back is stopped, not made live", async () => {
         vi.useFakeTimers()
         try {
             const { startSlideshow } = await load()
@@ -272,7 +272,8 @@ describe("state updates", () => {
 
             stat.mockResolvedValue({ state: "viewing", position: 2, slides: 3 })
             await vi.advanceTimersByTimeAsync(6000)
-            expect(states()[0]).toMatchObject({ stat: { state: "viewing", position: 2 } })
+            expect(states()).toEqual([])
+            expect(h.instances[0].stop).toHaveBeenCalled()
         } finally {
             vi.useRealTimers()
         }
@@ -734,7 +735,7 @@ describe("projector handoff", () => {
             expect(h.instances[0].stop.mock.calls.length).toBeGreaterThan(1)
 
             await vi.advanceTimersByTimeAsync(3500)
-            expect(h.sent.mock.calls.some((c) => c[0] === "ALERT" && String(c[1]).includes("still on the projector"))).toBe(true)
+            expect(h.sent.mock.calls.some((c) => c[0] === "ALERT" && String(c[1]).includes("may still be on the projector"))).toBe(true)
             expect(aot(true)).toEqual(["out1"])
             expect(h.instances[0].restoreDisplay).toHaveBeenCalled()
         } finally {
@@ -747,7 +748,7 @@ describe("projector handoff", () => {
         await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
         await presentationControl({ action: "stop" })
         await vi.waitFor(() => expect(aot(true)).toEqual(["out1"]))
-        expect(h.sent.mock.calls.some((c) => c[0] === "ALERT" && String(c[1]).includes("still on the projector"))).toBe(false)
+        expect(h.sent.mock.calls.some((c) => c[0] === "ALERT" && String(c[1]).includes("may still be on the projector"))).toBe(false)
     })
 
     it("reconnects when polls fail during a live deck and keeps controlling it", async () => {
@@ -808,6 +809,104 @@ describe("projector handoff", () => {
         expect(order(show.close)).toBeLessThan(order(show.restoreDisplay))
         expect(order(show.restoreDisplay)).toBeLessThan(order(show.dispose))
         expect(aot(true)).toEqual(["out1"])
+    })
+})
+
+describe("one way sessions", () => {
+    const aot = (value: boolean) => h.updateValue.mock.calls.filter((c) => c[0].key === "alwaysOnTop" && c[0].value === value).map((c) => c[0].id)
+    const liveStates = () => h.sent.mock.calls.map((c) => c[1]).filter((state) => state?.id === "deck.pptx" && state?.stat?.state === "viewing")
+
+    it("a session ended by the recovery timeout never goes live again: a later viewing poll gets Stop and no live state", async () => {
+        vi.useFakeTimers()
+        try {
+            const { startSlideshow } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+            const show = h.instances[0]
+            let down = true
+            show.stat.mockImplementation(async () => {
+                if (down) throw "connector stopped"
+                return { state: "viewing", position: 2, slides: 3 }
+            })
+
+            // the show cannot be confirmed: the session ends, FreeShow goes back on top
+            await vi.advanceTimersByTimeAsync(5000)
+            await vi.advanceTimersByTimeAsync(12000)
+            expect(aot(true)).toEqual(["out1"])
+            h.sent.mockClear()
+            show.stop.mockClear()
+
+            // the show is there again
+            down = false
+            await vi.advanceTimersByTimeAsync(6000)
+
+            expect(liveStates()).toEqual([])
+            expect(show.stop).toHaveBeenCalled()
+            expect(show.close).toHaveBeenCalledWith("/tmp/freeshow-ppt/deck (FreeShow t1).pptx")
+            // FreeShow stays on top
+            expect(aot(false)).toEqual(["out1"].slice(0, 1))
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it("a show that ended by itself cannot become live again either", async () => {
+        vi.useFakeTimers()
+        try {
+            const { startSlideshow } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+            const show = h.instances[0]
+            show.stat.mockResolvedValue({ state: "editing", position: 1, slides: 3 })
+            await vi.advanceTimersByTimeAsync(5000)
+
+            h.sent.mockClear()
+            show.stat.mockResolvedValue({ state: "viewing", position: 1, slides: 3 })
+            await vi.advanceTimersByTimeAsync(5000)
+
+            expect(liveStates()).toEqual([])
+            expect(show.stop).toHaveBeenCalled()
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it("a failed Stop restores FreeShow on top and alerts that PowerPoint may still be showing", async () => {
+        vi.useFakeTimers()
+        try {
+            h.stopKeepsShowing = true
+            const { startSlideshow, presentationControl } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+
+            await presentationControl({ action: "stop" })
+            await vi.advanceTimersByTimeAsync(6000)
+
+            expect(h.sent.mock.calls.some((c) => c[0] === "ALERT" && String(c[1]).includes("may still be on the projector; press Esc on the PC"))).toBe(true)
+            expect(aot(true)).toEqual(["out1"])
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it("on quit Close is sent after Stop even when Stop hangs, and before the output and screen are restored", async () => {
+        vi.useFakeTimers()
+        try {
+            const { startSlideshow, shutdownPresentation } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+            const show = h.instances[0]
+            show.stop.mockImplementation(() => new Promise(() => {}))
+
+            const done = shutdownPresentation()
+            await vi.advanceTimersByTimeAsync(10000)
+            await done
+
+            const order = (fn: any) => fn.mock.invocationCallOrder[0]
+            expect(show.close).toHaveBeenCalledWith("/tmp/freeshow-ppt/deck (FreeShow t1).pptx")
+            expect(order(show.stop)).toBeLessThan(order(show.close))
+            expect(order(show.close)).toBeLessThan(order(show.restoreDisplay))
+            expect(order(show.restoreDisplay)).toBeLessThan(order(show.dispose))
+            expect(aot(true)).toEqual(["out1"])
+        } finally {
+            vi.useRealTimers()
+        }
     })
 })
 

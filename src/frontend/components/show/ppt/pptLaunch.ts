@@ -91,13 +91,21 @@ export function createPptLaunch(fx: LaunchEffects, options: LaunchOptions = {}):
     }
 
     function onState(data: any) {
-        // every state must belong to the current launch
-        if (!data || !token || data.token !== token) return false
+        if (!data) return false
 
-        const live = isPptLive(data) && data.id === path
-        if (isPptLive(data) && !live) return false
+        // A live state needs a running launch of this token and deck. Nothing is made live without the launch phase: with no launch
+        // at all (an unknown or ended token) Electron is asked to stop that show. While another launch runs a stray state is just
+        // ignored (Electron never publishes live for a session that ended).
+        if (isPptLive(data) && (!token || data.token !== token || data.id !== path || phase === "idle")) {
+            if (phase === "idle") fx.stop()
+            return false
+        }
+        // every other state must belong to the current launch
+        if (!token || data.token !== token) return false
 
-        // the app answers again after a gap while idle: only the data returns, the lifecycle stays idle
+        const live = isPptLive(data)
+
+        // a not-live state while idle only clears data
         if (phase === "idle") return true
 
         if (!live) {
