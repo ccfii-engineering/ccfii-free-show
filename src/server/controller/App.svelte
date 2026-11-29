@@ -8,6 +8,7 @@
     import Icon from "../common/components/Icon.svelte"
     import PresenterPreview from "./components/PresenterPreview.svelte"
     import { htmlToPlainText } from "../common/util/plainText"
+    import { controllerStep } from "../../common/presentation/pptStep"
 
     type PreviewData = ControllerPresenterPreview & { assets?: Record<string, string> }
     type PresenterState = Omit<ControllerPresenterSnapshot, "current" | "next"> & { current: PreviewData | null; next: PreviewData | null }
@@ -145,14 +146,16 @@
         client.send("OUTPUT_FRAME", { outputId })
     }
 
-    // Next and Previous: while the state shows a live PowerPoint deck they are the deck's own steps (never the project item)
-    function stepId(direction: "next" | "previous") {
-        return presenterState?.ppt ? `ppt_${direction}` : direction
-    }
-
+    // Next and Previous: while the state shows a PowerPoint deck they are the deck's own steps, with the token of the deck this view
+    // shows (never the live one, never the project item)
     function sendAction(id: string) {
         if (!connected) return
-        client.send("ACTION", { id: id === "next" || id === "previous" ? stepId(id) : id })
+        if (id === "next" || id === "previous") {
+            if (presenterState?.ppt) {
+                const step = controllerStep(id, presenterState.ppt)
+                if (step) client.send("ACTION", step)
+            } else client.send("ACTION", { id })
+        } else client.send("ACTION", { id })
 
         if (justCleared) {
             clearTimeout(justCleared)

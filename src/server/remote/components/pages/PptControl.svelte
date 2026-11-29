@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { remoteStep } from "../../../../common/presentation/pptStep"
     import { send } from "../../util/socket"
     import { isConnected, outData, pptImages, pptState } from "../../util/stores"
 
@@ -9,8 +10,14 @@
     $: images = state && $pptImages && $pptImages.id === state.id && $pptImages.position === state.position ? $pptImages : null
 
     // do not queue a click while offline
-    function go(action: "API:ppt_previous" | "API:ppt_next" | "API:clear_all") {
+    function go(action: "API:clear_all") {
         if ($isConnected) send(action)
+    }
+
+    // Next and Previous carry the token of the deck this view shows: a press while the view still shows an older deck advances nothing
+    function step(direction: "next" | "previous") {
+        const request = remoteStep(direction, state)
+        if ($isConnected && request) send(request.channel, request.data)
     }
 </script>
 
@@ -55,8 +62,8 @@
     <button type="button" class="clear" disabled={!$isConnected} on:click={() => go("API:clear_all")}>Clear</button>
 
     <div class="nav">
-        <button type="button" class="prev" disabled={!$isConnected} on:click={() => go("API:ppt_previous")}>Previous</button>
-        <button type="button" class="next" disabled={!$isConnected} on:click={() => go("API:ppt_next")}>Next</button>
+        <button type="button" class="prev" disabled={!$isConnected} on:click={() => step("previous")}>Previous</button>
+        <button type="button" class="next" disabled={!$isConnected} on:click={() => step("next")}>Next</button>
     </div>
 </div>
 

@@ -199,6 +199,17 @@ describe("pptLaunch", () => {
         expect(t.fx.stop).toHaveBeenCalledTimes(1)
     })
 
+    it("Clear All cancels a booting launch with its own token, even with nothing on the outputs", () => {
+        t.launch.launch("deck.pptx", "PowerPoint", "Deck")
+        t.launch.cancel()
+        expect(t.fx.stop).toHaveBeenCalledWith("t1")
+
+        // a second launch (the queued one) is cancelled with its own token
+        t.launch.launch("other.pptx", "PowerPoint", "Other")
+        t.launch.cancel()
+        expect(t.fx.stop).toHaveBeenLastCalledWith("t2")
+    })
+
     it("cancels only when another deck is shown", () => {
         t.launch.launch("deck.pptx", "PowerPoint", "Deck")
         t.launch.cancelUnless("deck.pptx")

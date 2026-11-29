@@ -1,5 +1,7 @@
 export interface RemotePptState {
     id: string
+    /** the launch this state is of: a step sent from a view that shows it carries this token */
+    token?: string
     /** 1-based slide number */
     position: number
     slides: number
@@ -30,6 +32,10 @@ export function isPptLive(data: any): boolean {
     return typeof data?.id === "string" && !!data.id && state === "viewing"
 }
 
+function tokenOf(data: any) {
+    return typeof data?.token === "string" && data.token ? { token: data.token } : {}
+}
+
 function clickInfo(stat: any) {
     const click = Number(stat?.click)
     const clicks = Number(stat?.clicks)
@@ -44,7 +50,7 @@ export function toRemotePptState(data: any): RemotePptState | null {
     if (!Number.isFinite(slides) || slides < 1) return null
 
     // a null position while viewing is the end screen, never slide 1
-    if (data.stat?.ended === true || data.stat?.position === null) return { id: data.id, position: slides, slides, title: "End of slideshow", notes: "", ended: true }
+    if (data.stat?.ended === true || data.stat?.position === null) return { id: data.id, ...tokenOf(data), position: slides, slides, title: "End of slideshow", notes: "", ended: true }
 
     const raw = Math.floor(Number(data.stat?.position))
     const position = Number.isFinite(raw) ? Math.min(Math.max(raw, 1), slides) : 1
@@ -52,5 +58,5 @@ export function toRemotePptState(data: any): RemotePptState | null {
     const titles = Array.isArray(data.info?.titles) ? data.info.titles : []
     const notes = Array.isArray(data.info?.notes) ? data.info.notes : []
 
-    return { id: data.id, position, slides, title: toText(titles[position - 1], "title"), notes: toText(notes[position - 1], "notes"), ...clickInfo(data.stat), ...(data.stat?.transitioning === true ? { transitioning: true } : {}) }
+    return { id: data.id, ...tokenOf(data), position, slides, title: toText(titles[position - 1], "title"), notes: toText(notes[position - 1], "notes"), ...clickInfo(data.stat), ...(data.stat?.transitioning === true ? { transitioning: true } : {}) }
 }

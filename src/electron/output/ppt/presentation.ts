@@ -739,6 +739,11 @@ export async function presentationControl(data: { action: string; token?: string
     // controller still showed the old one) or a session that is not live is dropped silently, with no connector call, no poll and
     // no state. A stop of another launch is dropped too: that deck is already gone, the current one is not touched.
     if (isStep && (!data.token || data.token !== launchToken || sessionState !== "live")) return
+    // a stop for a launch that is only queued (it waits for the old deck to close or the start to finish) cancels that launch
+    if (data.action === "stop" && data.token && pendingStart?.token === data.token) {
+        pendingStart = null
+        return
+    }
     if (data.action === "stop" && data.token && data.token !== launchToken) return
 
     if (data.action === "stop" && (starting || closing)) {

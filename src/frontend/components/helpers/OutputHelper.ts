@@ -34,8 +34,9 @@ export class OutputHelper {
      * Always steps the live deck, whatever project item is selected meanwhile, and does nothing at all (no project fallback) when
      * no deck is live. The live deck is the ppt slide of this launch (token checked) on an active output.
      */
-    static stepLiveDeck(direction: "next" | "previous") {
-        if (get(outLocked)) return false
+    static stepLiveDeck(direction: "next" | "previous", token?: string) {
+        // the token is the one of the deck the sending view shows: it is passed on unchanged, never replaced by the live one
+        if (!token || get(outLocked)) return false
 
         const state = get(presentationData)
         if (!isPptLive(state) || !state.token) return false
@@ -46,7 +47,7 @@ export class OutputHelper {
         })
         if (!outputId) return false
 
-        sendMain(Main.PRESENTATION_CONTROL, { action: direction, token: state.token })
+        sendMain(Main.PRESENTATION_CONTROL, { action: direction, token })
         return true
     }
 

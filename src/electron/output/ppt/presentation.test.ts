@@ -1045,6 +1045,37 @@ describe("steps belong to their launch", () => {
     })
 })
 
+describe("Clear All with a queued launch", () => {
+    it("deck A is closing, deck B is queued, Clear All stops B's launch: B never starts", async () => {
+        const { startSlideshow, presentationControl } = await load()
+        await startSlideshow({ path: "a.pptx", program: "PowerPoint", token: "tA", outputId: "out1" })
+
+        // A is closing (its stop hangs), B is queued behind it
+        let release = () => {}
+        h.stopGate = new Promise<void>((resolve) => (release = resolve))
+        await presentationControl({ action: "stop", token: "tA" })
+        await startSlideshow({ path: "b.pptx", program: "PowerPoint", token: "tB", outputId: "out1" })
+        expect(h.instances).toHaveLength(1)
+
+        // Clear All cancels the launch B (its token), while Electron still holds A's token
+        await presentationControl({ action: "stop", token: "tB" })
+        release()
+        await vi.waitFor(() => expect(h.sent.mock.calls.some((c) => c[1]?.token === "tA" && c[1]?.id === undefined)).toBe(true))
+        await new Promise((resolve) => setTimeout(resolve, 30))
+
+        expect(h.instances).toHaveLength(1)
+        expect(h.copies).toEqual(["a.pptx"])
+    })
+
+    it("a stop for a token that is neither current nor queued changes nothing", async () => {
+        const { startSlideshow, presentationControl } = await load()
+        await startSlideshow({ path: "a.pptx", program: "PowerPoint", token: "tA", outputId: "out1" })
+        h.instances[0].stop.mockClear()
+        await presentationControl({ action: "stop", token: "other" })
+        expect(h.instances[0].stop).not.toHaveBeenCalled()
+    })
+})
+
 describe("polls belong to their launch", () => {
     it("the poll of the previous deck that fires during the boot of the next one changes nothing for the next one", async () => {
         vi.useFakeTimers()

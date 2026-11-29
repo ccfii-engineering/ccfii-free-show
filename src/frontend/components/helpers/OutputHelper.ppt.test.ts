@@ -132,13 +132,13 @@ describe("PowerPoint controller steps through OutputHelper", () => {
         })
 
         it("sends the launch token with every step, so a step for another launch can be dropped", () => {
-            OutputHelper.stepLiveDeck("next")
+            OutputHelper.stepLiveDeck("next", "t1")
             expect(mocks.sendMain).toHaveBeenCalledWith("PRESENTATION_CONTROL", { action: "next", token: "t1" })
         })
 
         it("steps the live deck once while a hymn is selected, and the projector and the project stay untouched", () => {
-            expect(OutputHelper.stepLiveDeck("next")).toBe(true)
-            expect(OutputHelper.stepLiveDeck("previous")).toBe(true)
+            expect(OutputHelper.stepLiveDeck("next", "t1")).toBe(true)
+            expect(OutputHelper.stepLiveDeck("previous", "t1")).toBe(true)
 
             expect(mocks.sendMain.mock.calls).toEqual([
                 ["PRESENTATION_CONTROL", { action: "next", token: "t1" }],
@@ -148,15 +148,26 @@ describe("PowerPoint controller steps through OutputHelper", () => {
             expect(mocks.setOutput).not.toHaveBeenCalled()
         })
 
+        it("passes the token of the deck the view shows unchanged, never the live one, and drops a step without a token", () => {
+            // the view shows deck A (token "tA") while deck B (token "t1") is live
+            expect(OutputHelper.stepLiveDeck("next", "tA")).toBe(true)
+            expect(mocks.sendMain).toHaveBeenCalledWith("PRESENTATION_CONTROL", { action: "next", token: "tA" })
+            expect(mocks.sendMain).not.toHaveBeenCalledWith("PRESENTATION_CONTROL", { action: "next", token: "t1" })
+
+            mocks.sendMain.mockClear()
+            expect(OutputHelper.stepLiveDeck("next")).toBe(false)
+            expect(mocks.sendMain).not.toHaveBeenCalled()
+        })
+
         it("does nothing at all when no deck is live: no project fallback", () => {
             presentationData.set({})
-            expect(OutputHelper.stepLiveDeck("next")).toBe(false)
+            expect(OutputHelper.stepLiveDeck("next", "t1")).toBe(false)
 
             // also for a deck of another launch, an editing show and a locked output
             presentationData.set({ id: "deck.pptx", token: "old", stat: { state: "viewing", position: 1, slides: 3 }, info: {} })
-            expect(OutputHelper.stepLiveDeck("next")).toBe(false)
+            expect(OutputHelper.stepLiveDeck("next", "t1")).toBe(false)
             presentationData.set({ id: "deck.pptx", token: "t1", stat: { state: "editing", position: 1, slides: 3 }, info: {} })
-            expect(OutputHelper.stepLiveDeck("next")).toBe(false)
+            expect(OutputHelper.stepLiveDeck("next", "t1")).toBe(false)
 
             expect(mocks.sendMain).not.toHaveBeenCalled()
             expect(mocks.openProjectItem).not.toHaveBeenCalled()

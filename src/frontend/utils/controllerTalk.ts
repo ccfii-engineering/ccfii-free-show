@@ -32,8 +32,8 @@ export const receiveCONTROLLER: WebHandlerTable<ControllerProtocol> = {
             next: () => OutputHelper.advanceOutputs("next"),
             previous: () => OutputHelper.advanceOutputs("previous"),
             // the deck view of the Controller: the live deck, whatever project item is selected
-            ppt_next: () => OutputHelper.stepLiveDeck("next"),
-            ppt_previous: () => OutputHelper.stepLiveDeck("previous"),
+            ppt_next: () => OutputHelper.stepLiveDeck("next", data.token),
+            ppt_previous: () => OutputHelper.stepLiveDeck("previous", data.token),
             clear: () => {
                 if (justCleared) {
                     clearTimeout(justCleared)
@@ -181,7 +181,7 @@ function getPresenterSnapshot(): ControllerPresenterSnapshot {
         next,
         notes: currentSlideNotes,
         atEnd: ppt ? !!ppt.ended : !next,
-        ...(ppt ? { ppt: { position: ppt.position, slides: ppt.slides, title: ppt.title, ...(ppt.ended ? { ended: true } : {}) } } : {})
+        ...(ppt ? { ppt: { position: ppt.position, slides: ppt.slides, title: ppt.title, ...(ppt.token ? { token: ppt.token } : {}), ...(ppt.ended ? { ended: true } : {}) } } : {})
     }
     const signature = JSON.stringify(snapshot)
     if (latestPresenterSnapshot && signature === presenterSignature) return latestPresenterSnapshot

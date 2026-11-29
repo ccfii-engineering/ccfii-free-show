@@ -119,7 +119,7 @@ export interface ControllerPresenterSnapshot {
     notes: string
     atEnd: boolean
     /** a PowerPoint/Keynote deck is on air: its slide number, title and (in `notes`) speaker notes */
-    ppt?: { position: number; slides: number; title: string; ended?: boolean }
+    ppt?: { position: number; slides: number; title: string; ended?: boolean; token?: string }
 }
 
 export type ControllerPresenterRequest = Record<string, never>

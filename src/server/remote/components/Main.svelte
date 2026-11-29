@@ -9,10 +9,11 @@
     import Center from "../../common/components/Center.svelte"
     import Loading from "../../common/components/Loading.svelte"
     import { translate } from "../util/helpers"
+    import { remoteStep } from "../../../common/presentation/pptStep"
     import { TABLET_MIN_WIDTH } from "../util/layout"
     import { pptKeyAction } from "../util/pptKeys"
     import { send } from "../util/socket"
-    import { _set, active, activeTab, createShow, dictionary, isConnected, pptViewShown, projectsOpened } from "../util/stores"
+    import { _set, active, activeTab, createShow, dictionary, isConnected, pptState, pptViewShown, projectsOpened } from "../util/stores"
 
     // Phone mode components (always loaded - small footprint)
     import Lyrics from "./pages/Lyrics.svelte"
@@ -72,7 +73,9 @@
                 return
             }
             e.preventDefault()
-            send(action === "next" ? "API:ppt_next" : "API:ppt_previous")
+            // the token of the deck the view shows, not the live one
+            const request = remoteStep(action, $pptState)
+            if (request) send(request.channel, request.data)
             return
         }
 

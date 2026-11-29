@@ -8,6 +8,8 @@ import type { ControllerPresenterSnapshot, ControllerPresenterThumbnailRequest, 
 export type ControllerActionId = "next" | "previous" | "ppt_next" | "ppt_previous" | "clear" | "clear_painting"
 export interface ControllerActionRequest {
     id: ControllerActionId | (string & {})
+    /** ppt_next / ppt_previous: the token of the deck the controller shows */
+    token?: string
 }
 export interface ControllerFocusRequest {
     /** position relative to the output (0..1), or `null` when the pointer is released */
