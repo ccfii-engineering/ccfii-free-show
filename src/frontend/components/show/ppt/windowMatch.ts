@@ -63,13 +63,18 @@ function splitSlideshowTitle(title: string): { prefix: string; name: string } | 
  * `choices` is everything that could be it for the operator to pick from: the slideshow window first, then Presenter View,
  * then the editor and other windows of the app.
  */
-export function findSlideshowWindows(windows: CaptureWindow[], fileName: string, appName: string): { match: CaptureWindow[]; choices: CaptureWindow[] } {
+export function findSlideshowWindows(windows: CaptureWindow[], fileName: string, appName: string, copyBase?: string): { match: CaptureWindow[]; choices: CaptureWindow[] } {
     const file = normalizeTitle(fileName)
     const base = normalizeTitle(baseName(fileName))
     const app = normalizeTitle(appName)
     if (!file) return { match: [], choices: [] }
 
     const isDeckName = (name: string) => [name, copyOf(name)].some((value) => value === file || value === base)
+    // with a launch's copy name only the window that names exactly this copy may be selected on its own (an older slideshow of a
+    // deck with the same name never), "" means no launch and nothing can be selected
+    const copy = copyBase === undefined ? null : normalizeTitle(copyBase)
+    const extension = fileName.lastIndexOf(".") > 0 ? normalizeTitle(fileName.slice(fileName.lastIndexOf("."))) : ""
+    const isThisCopy = (name: string) => copy !== null && copy !== "" && (name === copy || name === copy + extension)
     const apps = [...new Set([app, "powerpoint", "keynote"].filter(Boolean))]
 
     const slideshow: CaptureWindow[] = []
@@ -82,8 +87,10 @@ export function findSlideshowWindows(windows: CaptureWindow[], fileName: string,
         const browser = segmentsOf(title).some((part) => browserName.test(part))
 
         if (parts && isDeckName(parts.name) && !browser) {
+            const selectable = copy === null || isThisCopy(parts.name)
             if (presenterView.test(parts.prefix)) presenter.push(window)
-            else slideshow.push(window)
+            else if (selectable) slideshow.push(window)
+            else others.unshift(window)
         } else if (isDeckName(title) || segmentsOf(title).some((part) => isDeckName(part) || apps.includes(part)) || parts) {
             // the editor ("deck", "deck.pptx - PowerPoint"), another deck's slideshow or other windows of the app
             others.push(window)
@@ -94,8 +101,8 @@ export function findSlideshowWindows(windows: CaptureWindow[], fileName: string,
 }
 
 /** A window the operator picked earlier must still be this deck's slideshow window, not a browser, the editor or Presenter View. */
-export function isSavedWindowAllowed(title: string, fileName: string, appName: string) {
-    return findSlideshowWindows([{ id: "saved", name: title }], fileName, appName).match.length === 1
+export function isSavedWindowAllowed(title: string, fileName: string, appName: string, copyBase?: string) {
+    return findSlideshowWindows([{ id: "saved", name: title }], fileName, appName, copyBase).match.length === 1
 }
 
 /** All windows for the chooser: likely ones first, the rest after, nothing twice. */

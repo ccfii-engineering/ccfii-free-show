@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { connections, presentationData, remotePassword } from "../stores"
-import { sendPptStateToAuthorized } from "./pptBroadcast"
+import { setOutputs } from "../outputState/outputs.svelte"
+import { connections, presentationData, remotePassword, stageShows } from "../stores"
+import { pptStateForStageLayout, sendPptStateToAuthorized, sendPptStateToStageConnection } from "./pptBroadcast"
 
 const send = vi.fn()
 
@@ -8,6 +9,13 @@ beforeEach(() => {
     send.mockReset()
     ;(globalThis as any).window = { api: { send } }
     remotePassword.set("secret")
+    setOutputs({ o1: { id: "o1", enabled: true, out: { slide: { type: "ppt", id: "deck.pptx" } } }, o2: { id: "o2", enabled: true, out: {} } } as never)
+    stageShows.set({
+        speaker: { name: "Speaker", password: "pw", settings: { output: "o1" }, items: { notes: { type: "slide_notes", enabled: true }, number: { type: "slide_tracker", enabled: true } } },
+        lobby: { name: "Lobby", settings: { output: "o1" }, items: { clock: { type: "clock", enabled: true }, text: { type: "slide_text", enabled: true } } },
+        blank: { name: "Blank", settings: { output: "o1" }, items: { clock: { type: "clock", enabled: true } } },
+        other: { name: "Other output", settings: { output: "o2" }, items: { notes: { type: "slide_notes", enabled: true } } }
+    } as never)
     presentationData.set({ id: "deck.pptx", stat: { state: "viewing", position: 1, slides: 2 }, info: { titles: ["T"], notes: ["private note"] } })
 })
 
@@ -15,7 +23,7 @@ describe("PPT_STATE broadcast", () => {
     it("reaches only Remote clients that entered and Stage clients that opened a layout", () => {
         connections.set({
             REMOTE: { entered: { entered: true }, waiting: { entered: false }, fresh: {} },
-            STAGE: { layout: { active: "stage1" }, noLayout: {}, passwordPending: { active: "" } }
+            STAGE: { layout: { active: "speaker" }, noLayout: {}, passwordPending: { active: "" } }
         } as never)
 
         sendPptStateToAuthorized()
@@ -29,5 +37,51 @@ describe("PPT_STATE broadcast", () => {
         connections.set({ REMOTE: {}, STAGE: {} } as never)
         sendPptStateToAuthorized()
         expect(send).not.toHaveBeenCalled()
+    })
+
+    it("gives a lobby layout without a notes item the title and number but never the notes", () => {
+        connections.set({ STAGE: { lobby: { active: "lobby" } } } as never)
+        sendPptStateToAuthorized()
+
+        expect(send).toHaveBeenCalledTimes(1)
+        expect(send.mock.calls[0][1].data).toMatchObject({ title: "T", position: 1, notes: "" })
+        expect(JSON.stringify(send.mock.calls)).not.toContain("private note")
+    })
+
+    it("sends nothing to a layout that shows no slide items, and clears it", () => {
+        connections.set({ STAGE: { blank: { active: "blank" } } } as never)
+        sendPptStateToAuthorized()
+        expect(send.mock.calls[0][1].data).toBeNull()
+    })
+
+    it("sends no notes to a layout that follows another output than the one the deck is on", () => {
+        connections.set({ STAGE: { other: { active: "other" } } } as never)
+        sendPptStateToAuthorized()
+        sendPptStateToStageConnection("other")
+
+        expect(send.mock.calls.every((c) => c[1].data === null)).toBe(true)
+        expect(JSON.stringify(send.mock.calls)).not.toContain("private note")
+    })
+
+    it("does not send a password protected speaker layout anything before its password was accepted", () => {
+        // the password check has not passed: no active layout on the connection
+        connections.set({ STAGE: { speaker: {} } } as never)
+        sendPptStateToAuthorized()
+        sendPptStateToStageConnection("speaker")
+        expect(send).not.toHaveBeenCalled()
+
+        // after the check the speaker layout gets the notes
+        connections.set({ STAGE: { speaker: { active: "speaker" } } } as never)
+        sendPptStateToStageConnection("speaker")
+        expect(send.mock.calls[0][1].data.notes).toBe("private note")
+    })
+
+    it("applies the same rule at the pure level", () => {
+        const state = { id: "d", position: 1, slides: 2, title: "T", notes: "n" }
+        const notesLayout = { items: { a: { type: "slide_notes" } } }
+        expect(pptStateForStageLayout(state, notesLayout, "o1", "o1")).toEqual(state)
+        expect(pptStateForStageLayout(state, notesLayout, "o1", "o2")).toBeNull()
+        expect(pptStateForStageLayout(state, { items: { a: { type: "slide_notes", enabled: false } } }, "o1", "o1")).toBeNull()
+        expect(pptStateForStageLayout(null, notesLayout, "o1", "o1")).toBeNull()
     })
 })

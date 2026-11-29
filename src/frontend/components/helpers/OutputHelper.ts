@@ -599,7 +599,8 @@ export class OutputHelper {
 
         // PPT (deprecated)
         if (item.type === "ppt") {
-            this.stepPpt(outputId, next, options.repeat)
+            // a live deck steps itself, otherwise Next/Previous goes on in the project like for any item (never swallowed)
+            if (!this.stepPpt(outputId, next, options.repeat)) this.changeProjectItem(outputId, item, next, options)
             return
         }
     }

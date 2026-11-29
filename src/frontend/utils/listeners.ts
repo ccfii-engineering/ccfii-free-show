@@ -79,12 +79,15 @@ export function storeSubscriber() {
 
         send(REMOTE, ["OUTPUT_STYLE_TEMPLATE"], getOutputStyleTemplateId())
     }
-    presentationData.subscribe(async () => {
+    // notes are slide content: only connections that passed the password or layout check get them, and a Stage layout only
+    // when it follows the output the deck is on, so a moved deck or an edited layout sends again
+    const sendPptState = async () => {
         if (await hasNewerUpdate("LISTENER_PPT_STATE", 50)) return
-
-        // notes are slide content: only connections that passed the password or layout check get them
         sendPptStateToAuthorized()
-    })
+    }
+    presentationData.subscribe(sendPptState)
+    stageShows.subscribe(sendPptState)
+    outputs.subscribe(sendPptState)
     outputs.subscribe(sendOutputStyleTemplate)
     styles.subscribe(sendOutputStyleTemplate)
     special.subscribe(sendOutputStyleTemplate)

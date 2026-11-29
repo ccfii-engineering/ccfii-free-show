@@ -38,6 +38,7 @@ vi.mock("slideshow", () => ({
             await h.stopGate
         })
         end = vi.fn()
+        dispose = vi.fn(async () => {})
         stat = vi.fn(async () => h.stat)
         info = vi.fn(async () => {
             if (h.infoError) throw h.infoError
@@ -530,6 +531,31 @@ describe("opening decks", () => {
         expect(h.instances[0].stop).toHaveBeenCalled()
         expect(h.sent.mock.calls.some((c) => c[1]?.id === "deck.pptx")).toBe(false)
         expect(h.sent.mock.calls.some((c) => c[1]?.token === "t1" && c[1]?.id === undefined)).toBe(true)
+    })
+})
+
+describe("app quit", () => {
+    it("disposes the connector once, is safe before any deck and when called twice", async () => {
+        const { startSlideshow, shutdownPresentation } = await load()
+        await shutdownPresentation()
+        await shutdownPresentation(true)
+
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
+        await shutdownPresentation(true)
+        await shutdownPresentation(true)
+
+        expect(h.instances[0].dispose).toHaveBeenCalledTimes(1)
+        expect(h.instances[0].dispose).toHaveBeenCalledWith(true)
+        expect(h.cleanup).not.toHaveBeenCalledWith(expect.stringContaining("freeshow-ppt/x"))
+    })
+
+    it("does not touch the user's presentations or quit the app on quit", async () => {
+        const { startSlideshow, shutdownPresentation } = await load()
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
+        await shutdownPresentation()
+
+        expect(h.instances[0].close).not.toHaveBeenCalled()
+        expect(h.instances[0].stop).not.toHaveBeenCalled()
     })
 })
 

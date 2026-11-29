@@ -1,5 +1,4 @@
 import { get } from "svelte/store"
-import { toRemotePptState } from "../../common/presentation/pptRemoteState"
 import { STAGE } from "../../types/Channels"
 import type { OutSlide } from "../../types/Show"
 import type { StageLayoutData, StageProgress, StageProtocol } from "../../types/stage/protocol"
@@ -12,9 +11,10 @@ import { getCurrentProjectIndexes, getProjectItems } from "../components/helpers
 import { getGroupName, getLayoutRef } from "../components/helpers/show"
 import { _show } from "../components/helpers/shows"
 import { getCustomStageLabel } from "../components/stage/stage"
-import { actions, activeProject, activeShow, events, groups, media, outputs, presentationData, projects, showsCache, stageShows, timeFormat, timers, variables } from "../stores"
+import { actions, activeProject, activeShow, events, groups, media, outputs, projects, showsCache, stageShows, timeFormat, timers, variables } from "../stores"
 import { connections } from "./../stores"
 import { translateText } from "./language"
+import { sendPptStateToStageConnection } from "./pptBroadcast"
 import { send } from "./request"
 import { arrayToObject, filterObjectArray, sendData, setConnectedState } from "./sendData"
 
@@ -104,7 +104,7 @@ export const receiveSTAGE: WebHandlerTable<StageProtocol> = {
         // initial
         sendData(STAGE, { channel: "OUT" })
         sendData(STAGE, { channel: "SHOW_DATA" })
-        window.api.send(STAGE, { id: connectionId, channel: "PPT_STATE", data: toRemotePptState(get(presentationData)) })
+        sendPptStateToStageConnection(connectionId)
         window.api.send(STAGE, { id: connectionId, channel: "TIMERS", data: get(timers) })
         window.api.send(STAGE, { id: connectionId, channel: "EVENTS", data: get(events) })
         window.api.send(STAGE, { id: connectionId, channel: "VARIABLES", data: get(variables) })

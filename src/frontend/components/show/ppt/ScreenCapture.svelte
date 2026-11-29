@@ -8,6 +8,7 @@
     import T from "../../helpers/T.svelte"
     import Window from "../../output/Window.svelte"
     import Center from "../../system/Center.svelte"
+    import { copyBaseName } from "../../../../common/presentation/copyName"
     import { pptChoosing, pptLaunch } from "./pptLaunchInstance"
     import { pptScreenTargets } from "./pptOutputs"
     import { findSlideshowWindows, isSavedWindowAllowed, orderForChooser } from "./windowMatch"
@@ -44,10 +45,12 @@
 
         let fileName = getFileName(path)
         let appName = ($special.presentationApp || "PowerPoint").split(" ")[0]
+        // every launch plays its own copy: only a window that names this launch's copy is picked on its own
+        const copyBase = copyBaseName(fileName, pptLaunch.token())
 
         // a saved window must still not be a browser or the editor window, and must still exist
         let savedScreen = $projects[$activeProject || ""]?.shows?.find((a) => a.id === path)?.data?.screenName
-        if (savedScreen && isSavedWindowAllowed(savedScreen, fileName, appName)) {
+        if (savedScreen && isSavedWindowAllowed(savedScreen, fileName, appName, copyBase)) {
             let window = allWindows.find((a) => a.name === savedScreen)
             if (window) {
                 selectWindow(window)
@@ -55,7 +58,7 @@
             }
         }
 
-        const { match, choices } = findSlideshowWindows(allWindows, fileName, appName)
+        const { match, choices } = findSlideshowWindows(allWindows, fileName, appName, copyBase)
         likelyWindows = choices
 
         if (match.length === 1) {

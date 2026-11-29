@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "child_process"
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from "child_process"
 import path from "path"
 import { isProd } from "../.."
 
@@ -8,7 +8,7 @@ import { isProd } from "../.."
 // Here one persistent PowerShell process (winPowerPoint.ps1) talks JSON lines: request {id, cmd, args}, response {id, ok, result|error}.
 // Replies are matched by id, text is UTF-8, and every command works on our own presentation.
 
-export type WinProcess = Pick<ChildProcessWithoutNullStreams, "stdin" | "stdout" | "stderr" | "kill" | "on">
+export type WinProcess = Pick<ChildProcessWithoutNullStreams, "stdin" | "stdout" | "stderr" | "kill" | "on" | "once" | "pid">
 
 export function getScriptPath() {
     // packaged: copied to the resources folder by electron-builder (extraResources), dev: next to this file in src
@@ -34,7 +34,11 @@ export class WinPowerPoint {
     private target = ""
     private infoCache: any = null
 
-    constructor(private spawnProcess: () => WinProcess = spawnPowerShell) {}
+    constructor(
+        private spawnProcess: () => WinProcess = spawnPowerShell,
+        private run: typeof execFile = execFile,
+        private platform: string = process.platform
+    ) {}
 
     private ensure(): WinProcess {
         if (this.child) return this.child
@@ -168,6 +172,41 @@ export class WinPowerPoint {
     last() {
         return Promise.reject("not supported")
     }
+    /**
+     * App quit: close our own managed copy (within a short time), end stdin so the script leaves its loop, wait about 500 ms, then
+     * kill what is left (taskkill /T /F on Windows when it is blocked in COM). PowerPoint itself and the user's own presentations are
+     * never closed. Safe to call twice or when the connector never started. `immediate` skips the waits (will-quit).
+     */
+    async dispose(immediate = false) {
+        const child = this.child
+        if (!child) return
+
+        if (!immediate && this.target) {
+            await Promise.race([this.close().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 1500))])
+        }
+
+        // a second call (or the exit listener) finds no child
+        if (this.child !== child) return
+        this.child = null
+        this.rejectAll("presentation app connector ended")
+        const exited = new Promise<boolean>((resolve) => child.once("exit", () => resolve(true)))
+        try {
+            child.stdin.end()
+        } catch {
+            // already closed
+        }
+
+        const done = immediate ? false : await Promise.race([exited, new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 500))])
+        if (done) return
+
+        try {
+            if (this.platform === "win32" && child.pid) this.run("taskkill", ["/PID", String(child.pid), "/T", "/F"], () => {})
+            child.kill()
+        } catch {
+            // already gone
+        }
+    }
+
     end() {
         this.rejectAll("presentation app connector ended")
         const child = this.child

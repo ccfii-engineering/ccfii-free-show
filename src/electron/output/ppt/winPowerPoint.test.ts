@@ -8,6 +8,7 @@ import { WinPowerPoint, type WinProcess } from "./winPowerPoint"
 class FakeProcess extends EventEmitter {
     written: any[] = []
     killed = false
+    pid = 4242
     stdout: any = Object.assign(new EventEmitter(), { setEncoding: vi.fn() })
     stderr: any = new EventEmitter()
     stdin: any = {
@@ -28,14 +29,19 @@ class FakeProcess extends EventEmitter {
     }
 }
 
-function setup() {
+function setup(platform = "win32") {
     const processes: FakeProcess[] = []
-    const win = new WinPowerPoint(() => {
-        const child = new FakeProcess()
-        processes.push(child)
-        return child as unknown as WinProcess
-    })
-    return { win, processes }
+    const run = vi.fn() as any
+    const win = new WinPowerPoint(
+        () => {
+            const child = new FakeProcess()
+            processes.push(child)
+            return child as unknown as WinProcess
+        },
+        run,
+        platform
+    )
+    return { win, processes, run }
 }
 
 describe("WinPowerPoint", () => {
@@ -171,5 +177,73 @@ describe("WinPowerPoint", () => {
         expect(processes[0].written[0]).toMatchObject({ cmd: "close", args: ["C:\\temp\\Old (FreeShow a).pptx"] })
         processes[0].reply({ id: processes[0].written[0].id, ok: true, result: "ok" })
         await closed
+    })
+
+    describe("dispose on app quit", () => {
+        it("is a no-op when the connector never started, and idempotent", async () => {
+            const { win, processes } = setup()
+            await win.dispose()
+            await win.dispose(true)
+            expect(processes).toHaveLength(0)
+
+            void win.stat().catch(() => {})
+            const first = win.dispose(true)
+            await first
+            await win.dispose()
+            expect(processes[0].killed).toBe(true)
+        })
+
+        it("ends stdin and lets a script that exits on its own go without a kill", async () => {
+            const { win, processes, run } = setup()
+            void win.stat().catch(() => {})
+            const done = win.dispose()
+            await vi.advanceTimersByTimeAsync(0)
+            processes[0].emit("exit", 0)
+            await done
+
+            expect(processes[0].stdin.end).toHaveBeenCalled()
+            expect(processes[0].killed).toBe(false)
+            expect(run).not.toHaveBeenCalled()
+        })
+
+        it("kills a script that is blocked in COM with taskkill /T /F after about 500 ms", async () => {
+            const { win, processes, run } = setup()
+            void win.stat().catch(() => {})
+            const done = win.dispose()
+            await vi.advanceTimersByTimeAsync(499)
+            expect(run).not.toHaveBeenCalled()
+            await vi.advanceTimersByTimeAsync(2)
+            await done
+
+            expect(run).toHaveBeenCalledWith("taskkill", ["/PID", "4242", "/T", "/F"], expect.any(Function))
+            expect(processes[0].killed).toBe(true)
+        })
+
+        it("uses a plain kill off Windows", async () => {
+            const { win, processes, run } = setup("linux")
+            void win.stat().catch(() => {})
+            const done = win.dispose(true)
+            await done
+            expect(run).not.toHaveBeenCalled()
+            expect(processes[0].killed).toBe(true)
+        })
+
+        it("closes only our own copy first, within a short time, and never quits PowerPoint", async () => {
+            const { win, processes } = setup()
+            const opened = win.open("C:\\temp\\Deck (FreeShow a).pptx")
+            processes[0].reply({ id: processes[0].written[0].id, ok: true, result: "x" })
+            await opened
+
+            const done = win.dispose()
+            await vi.advanceTimersByTimeAsync(0)
+            expect(processes[0].written[1]).toMatchObject({ cmd: "close", args: ["C:\\temp\\Deck (FreeShow a).pptx"] })
+            // no answer from PowerPoint: after the short time the connector goes anyway
+            await vi.advanceTimersByTimeAsync(1600)
+            await vi.advanceTimersByTimeAsync(600)
+            await done
+
+            expect(processes[0].written.map((request) => request.cmd)).not.toContain("quit")
+            expect(processes[0].killed).toBe(true)
+        })
     })
 })

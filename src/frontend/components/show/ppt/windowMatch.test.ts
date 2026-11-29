@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { copyBaseName } from "../../../../common/presentation/copyName"
 import { findSlideshowWindows, isSavedWindowAllowed, orderForChooser } from "./windowMatch"
 
 const w = (name: string, id = name) => ({ id, name })
@@ -125,5 +126,46 @@ describe("findSlideshowWindows", () => {
         expect(find([copy], "controller-test.pptx").match).toEqual([copy])
         expect(find([win], "controller-test.pptx").match).toEqual([win])
         expect(find([w("PowerPoint Slide Show - [other (FreeShow abc123)]")], "controller-test.pptx").match).toEqual([])
+    })
+
+    describe("with this launch's copy name", () => {
+        const copy = copyBaseName("deck.pptx", "now123")
+        const forCopy = (windows: { id: string; name: string }[]) => findSlideshowWindows(windows, "deck.pptx", "PowerPoint", copy)
+
+        it("picks the window of the current copy over an older slideshow of a deck with the same name", () => {
+            const old = w("PowerPoint Slide Show - [deck (FreeShow old999)]")
+            const oldPlain = w("PowerPoint Slide Show - [deck]")
+            const current = w("PowerPoint Slide Show - [deck (FreeShow now123)]")
+            const result = forCopy([old, oldPlain, current])
+
+            expect(result.match).toEqual([current])
+            // the older ones are still offered, after the current one
+            expect(result.choices[0]).toEqual(current)
+            expect(result.choices).toEqual(expect.arrayContaining([old, oldPlain]))
+        })
+
+        it("selects nothing and offers the choice list when only an older slideshow is open", () => {
+            const old = w("PowerPoint Slide Show - [deck (FreeShow old999)]")
+            const result = forCopy([old, w("PowerPoint Slide Show - deck.pptx")])
+
+            expect(result.match).toEqual([])
+            expect(result.choices).toHaveLength(2)
+        })
+
+        it("matches the Windows form with the extension", () => {
+            const win = w("PowerPoint Slide Show - deck (FreeShow now123).pptx")
+            expect(forCopy([win]).match).toEqual([win])
+        })
+
+        it("ignores a saved window of an older launch and uses one that names this copy", () => {
+            expect(isSavedWindowAllowed("PowerPoint Slide Show - [deck (FreeShow old999)]", "deck.pptx", "PowerPoint", copy)).toBe(false)
+            expect(isSavedWindowAllowed("PowerPoint Slide Show - [deck]", "deck.pptx", "PowerPoint", copy)).toBe(false)
+            expect(isSavedWindowAllowed("PowerPoint Slide Show - [deck (FreeShow now123)]", "deck.pptx", "PowerPoint", copy)).toBe(true)
+        })
+
+        it("selects nothing when there is no launch", () => {
+            const window = w("PowerPoint Slide Show - [deck (FreeShow now123)]")
+            expect(findSlideshowWindows([window], "deck.pptx", "PowerPoint", "").match).toEqual([])
+        })
     })
 })

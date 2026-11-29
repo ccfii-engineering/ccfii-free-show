@@ -15,6 +15,7 @@ import { indexerService } from "./indexer/IndexerService"
 import { receiveMain, sendMain } from "./IPC/main"
 import { receiveNDI } from "./ndi/talk"
 import { OutputHelper } from "./output/OutputHelper"
+import { shutdownPresentation } from "./output/ppt/presentation"
 import { callClose, exitApp, saveAndClose } from "./utils/close"
 import { isWithinDisplayBounds, mainWindowInitialize, openDevTools, parseCommandLineArgs, waitForBundle, isDraggableAreaVisible } from "./utils/init"
 import { template } from "./utils/menuTemplate"
@@ -312,6 +313,8 @@ app.on("window-all-closed", () => {
 // close app completely on mac
 app.on("will-quit", () => {
     indexerService.stop()
+    // no waiting here: whatever is left of the presentation connector goes now
+    void shutdownPresentation(true)
     if (isMac) app.exit()
 })
 

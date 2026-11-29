@@ -31,6 +31,8 @@ interface Deck {
     first(): Promise<any>
     last(): Promise<any>
     end(): void
+    /** app quit: ends the connector process (Windows) */
+    dispose?(immediate?: boolean): Promise<void>
 }
 
 // copies left by an earlier session
@@ -478,4 +480,30 @@ export function normalizeInfo(info: any) {
     const data = info && typeof info === "object" ? info : {}
     const list = (value: unknown) => (Array.isArray(value) ? value.map((text) => (typeof text === "string" ? text : "")) : [])
     return { ...data, titles: list(data.titles), notes: list(data.notes) }
+}
+
+/**
+ * App quit: end the connector so no PowerShell is left behind (on Windows it is killed after a short wait when it is stuck in COM).
+ * Only our own managed copy is closed, within a short time; PowerPoint and the user's own presentations stay. Idempotent, and a no-op
+ * when no deck was ever started. `immediate` (will-quit) skips the waits.
+ */
+export async function shutdownPresentation(immediate = false) {
+    if (stateUpdater) clearTimeout(stateUpdater)
+    generation++
+
+    const show = currentSlideshow
+    currentSlideshow = null
+    if (!show) return
+
+    try {
+        if (show.dispose) await show.dispose(immediate)
+        else {
+            // macOS has no process of its own: close our copy without saving, but only for a moment
+            if (!immediate && loadedPath) await Promise.race([closeDeck("powerpoint", loadedPath), new Promise((resolve) => setTimeout(resolve, 1500))])
+            show.end()
+        }
+    } catch (err) {
+        console.info("Presentation shutdown", err)
+    }
+    if (!immediate) await cleanupDeckCopies()
 }

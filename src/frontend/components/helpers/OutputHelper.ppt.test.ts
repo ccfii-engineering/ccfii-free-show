@@ -18,6 +18,9 @@ import { OutputHelper } from "./OutputHelper"
 describe("PowerPoint controller steps through OutputHelper", () => {
     beforeEach(() => {
         mocks.sendMain.mockClear()
+        mocks.openProjectItem.mockClear()
+        // the active item is cached for 50 ms
+        ;(OutputHelper as any).currentActiveShow = { time: 0, show: null }
         ;(globalThis as any).document = { activeElement: null }
         setOutputs({ output: { id: "output", name: "Main", enabled: true, active: true, color: "", bounds: { x: 0, y: 0, width: 1, height: 1 }, screen: null, out: { slide: { type: "ppt", id: "deck.pptx", name: "Deck" } } } } as any)
         projects.set({ project: { name: "Project", shows: [{ id: "deck.pptx", type: "ppt" }] } } as any)
@@ -67,12 +70,43 @@ describe("PowerPoint controller steps through OutputHelper", () => {
         expect(mocks.sendMain).toHaveBeenCalledTimes(1)
     })
 
-    it("never steps from the legacy item path unless the guard allows it", () => {
-        ;(OutputHelper as any).playItem("output", { id: "deck.pptx", type: "ppt" }, true, { isSpace: false, slideLayers: true, playNext: false })
-        expect(mocks.sendMain).not.toHaveBeenCalledWith("PRESENTATION_CONTROL", { action: "previous" })
-        activeShow.set({ id: "song", type: "show" } as any)
-        mocks.sendMain.mockClear()
-        ;(OutputHelper as any).playItem("output", { id: "deck.pptx", type: "ppt" }, true, { isSpace: false, slideLayers: true, playNext: false })
+    it("moves on to the next project item when the selected deck is not live (after Clear)", () => {
+        // the output was cleared: the deck is selected, nothing is playing
+        setOutputs({ output: { id: "output", name: "Main", enabled: true, active: true, color: "", bounds: { x: 0, y: 0, width: 1, height: 1 }, screen: null, out: {} } } as any)
+        presentationData.set({})
+        projects.set({
+            project: {
+                name: "Project",
+                shows: [
+                    { id: "deck.pptx", type: "ppt" },
+                    { id: "song", type: "show" }
+                ]
+            }
+        } as any)
+        activeShow.set({ id: "deck.pptx", type: "ppt", index: 0 } as any)
+
+        OutputHelper.advanceOutput("output", "PageDown")
+
         expect(mocks.sendMain).not.toHaveBeenCalled()
+        expect(mocks.openProjectItem).toHaveBeenCalledWith("project", 1)
+    })
+
+    it("goes back to the previous project item from a deck that is not live", () => {
+        setOutputs({ output: { id: "output", name: "Main", enabled: true, active: true, color: "", bounds: { x: 0, y: 0, width: 1, height: 1 }, screen: null, out: {} } } as any)
+        presentationData.set({})
+        projects.set({
+            project: {
+                name: "Project",
+                shows: [
+                    { id: "song", type: "show" },
+                    { id: "deck.pptx", type: "ppt" }
+                ]
+            }
+        } as any)
+        activeShow.set({ id: "deck.pptx", type: "ppt", index: 1 } as any)
+
+        OutputHelper.advanceOutput("output", "PageUp")
+
+        expect(mocks.openProjectItem).toHaveBeenCalledWith("project", 0)
     })
 })

@@ -5,6 +5,7 @@ import { ToMain } from "../../types/IPC/ToMain"
 import { sendMain, sendToMain } from "../IPC/main"
 import { NdiReceiver } from "../ndi/NdiReceiver"
 import { OutputHelper } from "../output/OutputHelper"
+import { shutdownPresentation } from "../output/ppt/presentation"
 import { closeServers } from "../servers"
 import { RtmpStreamer } from "../streaming/RtmpStreamer"
 import { stopApiListener } from "./api"
@@ -30,6 +31,9 @@ export async function exitApp() {
     console.info("Closing app!")
 
     dialogClose = false
+
+    // the presentation connector (a PowerShell process on Windows) must not outlive the app
+    await shutdownPresentation()
 
     RtmpStreamer.stopAll()
     await OutputHelper.Lifecycle.closeAllOutputs()

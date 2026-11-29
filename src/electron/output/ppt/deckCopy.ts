@@ -1,6 +1,7 @@
 import fs from "fs"
 import os from "os"
 import path from "path"
+import { safeCopyToken } from "../../../common/presentation/copyName"
 
 // FreeShow plays a managed copy of the deck, never the original: PowerPoint (AutoSave) and the slideshow connector (START changes
 // the slideshow settings) can write to the file they open. The copy keeps the original base name so window titles still contain it.
@@ -19,10 +20,7 @@ export async function createDeckCopy(originalPath: string, token: string, root: 
 
     const extension = path.extname(originalPath)
     const base = path.basename(originalPath, extension)
-    const safeToken =
-        String(token || "")
-            .replace(/[^A-Za-z0-9_-]/g, "")
-            .slice(0, 24) || Date.now().toString(36)
+    const safeToken = safeCopyToken(token) || Date.now().toString(36)
     const copyPath = path.join(folder, `${base} (FreeShow ${safeToken})${extension}`)
 
     // never overwrite: a unique name per launch
