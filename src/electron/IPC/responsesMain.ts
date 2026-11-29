@@ -1,4 +1,5 @@
 import * as Sentry from "@sentry/electron/main"
+import { readSlideImage } from "../output/ppt/slideImages"
 import type { BrowserWindow, DesktopCapturerSource, WebContents } from "electron"
 import { app, desktopCapturer, screen, shell, systemPreferences } from "electron"
 import os from "os"
@@ -204,6 +205,8 @@ export const mainResponses: MainResponses = {
     [Main.REMOTE_MEDIA_PAGE]: (data, _e, signal) => remoteMediaBrowser.page(data, signal),
     [Main.REMOTE_MEDIA_RESOLVE]: (data) => remoteMediaBrowser.resolve(data.connectionId, data.path, data.kind),
     [Main.REMOTE_MEDIA_THUMBNAIL]: (data) => remoteMediaBrowser.thumbnail(data.connectionId, data.path),
+    // the picture of a slide of the live PowerPoint deck (only files of our own picture folders)
+    [Main.PPT_SLIDE_IMAGE]: (data) => readSlideImage(data.path),
     [Main.REMOTE_MEDIA_CLOSE]: (data) => remoteMediaBrowser.close(data.connectionId),
     [Main.CONTROLLER_PRESENTER_THUMBNAIL]: async (data) => {
         const result = await remoteMediaBrowser.snapshotThumbnail(data.connectionId, data.path)

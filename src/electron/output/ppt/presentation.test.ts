@@ -25,6 +25,8 @@ const h = vi.hoisted(() => ({
     platform: "win32",
     openGate: undefined as undefined | Promise<void>,
     cleanup: vi.fn(async () => {}),
+    cleanupImages: vi.fn(async () => {}),
+    exported: [] as number[],
     expectedDeck: null as any
 }))
 
@@ -49,6 +51,9 @@ vi.mock("slideshow", () => ({
         })
         end = vi.fn()
         displayFor = vi.fn(async () => h.displayDevice)
+        exportSlide = vi.fn(async (index: number) => {
+            h.exported.push(index)
+        })
         // like the registry: it returns the value it had and now holds the projector
         setDisplay = vi.fn(async () => {
             const before = h.previousDisplay
@@ -92,6 +97,8 @@ vi.mock("./winPowerPoint", async () => {
     }
 })
 vi.mock("./deckCopy", () => ({
+    cleanupSlideImages: (...args: any[]) => h.cleanupImages(...args),
+    getSlideImageFolder: (token: string) => `/tmp/freeshow-ppt/images-${token}`,
     createDeckCopy: async (original: string, token: string) => {
         h.copies.push(original)
         return `/tmp/freeshow-ppt/${original.replace(/\.pptx$/, "")} (FreeShow ${token}).pptx`
@@ -163,6 +170,8 @@ beforeEach(() => {
     h.copies.length = 0
     h.winCreated = 0
     h.cleanup.mockClear()
+    h.cleanupImages.mockClear()
+    h.exported = []
     h.expectedDeck = null
     h.stat = { state: "viewing", position: 3, slides: 3 }
     h.info = { titles: ["a", "b", "c"], notes: ["x", "y", "z"] }
@@ -245,7 +254,7 @@ describe("state updates", () => {
             const { startSlideshow } = await load()
             await startSlideshow({ path: "deck.pptx", program: "PowerPoint" })
 
-            expect(states()).toHaveLength(1)
+            expect(states().length).toBeGreaterThanOrEqual(1)
             expect(states()[0]).toMatchObject({ stat: { position: 3, slides: 3 }, info: { titles: [], notes: [] } })
 
             await vi.advanceTimersByTimeAsync(5000)
@@ -809,6 +818,47 @@ describe("projector handoff", () => {
         expect(order(show.close)).toBeLessThan(order(show.restoreDisplay))
         expect(order(show.restoreDisplay)).toBeLessThan(order(show.dispose))
         expect(aot(true)).toEqual(["out1"])
+    })
+})
+
+describe("slide pictures", () => {
+    const stateWithImages = () =>
+        h.sent.mock.calls
+            .map((c) => c[1])
+            .filter((state) => state?.images)
+            .map((state) => state.images)
+
+    it("exports the current slide first, then the next two, and publishes the paths with the state", async () => {
+        h.stat = { state: "viewing", position: 2, slides: 5 }
+        const { startSlideshow } = await load()
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+        await vi.waitFor(() => expect(h.exported.length).toBe(5))
+
+        expect(h.exported.slice(0, 3)).toEqual([2, 3, 4])
+        const images = stateWithImages()
+        expect(images[0]).toEqual({ current: null, next: null })
+        // once the pictures exist the same position is published again with their paths
+        expect(images.some((entry) => entry.current === "/tmp/freeshow-ppt/images-t1/slide-2.png" && entry.next === "/tmp/freeshow-ppt/images-t1/slide-3.png")).toBe(true)
+    })
+
+    it("cleans the pictures up when the session ends and at the start of a launch", async () => {
+        const { startSlideshow, presentationControl } = await load()
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+        h.cleanupImages.mockClear()
+
+        await presentationControl({ action: "stop" })
+        await vi.waitFor(() => expect(h.cleanupImages).toHaveBeenCalled())
+        const calls = h.exported.length
+        await new Promise((resolve) => setTimeout(resolve, 30))
+        expect(h.exported.length).toBe(calls)
+    })
+
+    it("exports no pictures for the end screen", async () => {
+        h.stat = { state: "viewing", position: null, slides: 3 }
+        const { startSlideshow } = await load()
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+        await new Promise((resolve) => setTimeout(resolve, 30))
+        expect(h.exported).toEqual([])
     })
 })
 

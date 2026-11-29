@@ -22,6 +22,8 @@ function spawnPowerShell(): WinProcess {
 const stepTimeout = 4000
 const openTimeout = 20000
 const maxTimeouts = 2
+const exportTimeout = 10000
+const exportGap = 150
 
 type Pending = { resolve: (value: any) => void; reject: (reason: any) => void; timer: NodeJS.Timeout }
 
@@ -33,6 +35,10 @@ export class WinPowerPoint {
     private timeouts = 0
     private target = ""
     private infoCache: any = null
+    // slide pictures are low priority: sent only when no other request is waiting, one at a time, with a short gap between them
+    private exportQueue: { index: number; file: string; resolve: () => void; reject: (reason: any) => void }[] = []
+    private exportRunning = false
+    private lastExportAt = 0
 
     constructor(
         private spawnProcess: () => WinProcess = spawnPowerShell,
@@ -89,11 +95,33 @@ export class WinPowerPoint {
         clearTimeout(pending.timer)
         this.pending.delete(message.id)
         this.timeouts = 0
+        this.pumpExports()
         if (message.ok) pending.resolve(message.result)
         else pending.reject(String(message.error ?? "Something went wrong with the presentation controller"))
     }
 
+    private pumpExports() {
+        if (this.exportRunning || this.pending.size > 0 || !this.exportQueue.length) return
+
+        const wait = this.lastExportAt + exportGap - Date.now()
+        if (wait > 0) {
+            setTimeout(() => this.pumpExports(), wait)
+            return
+        }
+
+        const job = this.exportQueue.shift()!
+        this.exportRunning = true
+        this.call("export", [this.target, job.index, job.file], exportTimeout)
+            .then(() => job.resolve(), job.reject)
+            .finally(() => {
+                this.exportRunning = false
+                this.lastExportAt = Date.now()
+                this.pumpExports()
+            })
+    }
+
     private rejectAll(reason: string) {
+        this.exportQueue.splice(0).forEach((job) => job.reject(reason))
         this.pending.forEach((pending) => {
             clearTimeout(pending.timer)
             pending.reject(reason)
@@ -114,6 +142,7 @@ export class WinPowerPoint {
             const timer = setTimeout(() => {
                 if (!this.pending.delete(id)) return
                 reject("presentation app did not answer")
+                this.pumpExports()
                 // two timeouts in a row: the process is stuck, start a new one for the next request
                 if (++this.timeouts >= maxTimeouts) {
                     this.timeouts = 0
@@ -163,6 +192,14 @@ export class WinPowerPoint {
         const info = { ...answer, titles: list(answer?.titles), notes: list(answer?.notes) }
         this.infoCache = info
         return info
+    }
+
+    /** Export slide `index` (1 based) of our presentation as a PNG file. Runs when nothing else is waiting for the connector. */
+    exportSlide(index: number, file: string): Promise<void> {
+        return new Promise((resolve, reject) => {
+            this.exportQueue.push({ index, file, resolve, reject })
+            this.pumpExports()
+        })
     }
 
     /** The device name of the display that holds the middle of this rectangle (physical pixels), like \\.\DISPLAY3, or null. */

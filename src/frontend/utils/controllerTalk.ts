@@ -1,6 +1,7 @@
 import { get } from "svelte/store"
 import { uid } from "uid"
 import { toRemotePptState } from "../../common/presentation/pptRemoteState"
+import { sendPptImages } from "./pptBroadcast"
 import { CONTROLLER } from "../../types/Channels"
 import type { ControllerProtocol } from "../../types/controller/protocol"
 import type { WebHandlerTable } from "../../types/WebProtocol"
@@ -85,6 +86,8 @@ export const receiveCONTROLLER: WebHandlerTable<ControllerProtocol> = {
             return all
         })
         const snapshot = getPresenterSnapshot()
+        // the slide pictures of a live PowerPoint deck follow after the state
+        void sendPptImages({ client: CONTROLLER, id })
         return { id, channel: "PRESENTER_STATE", data: snapshot }
     },
     PRESENTER_UNSUBSCRIBE: ({ id }) => {

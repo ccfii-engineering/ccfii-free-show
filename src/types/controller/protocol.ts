@@ -27,6 +27,8 @@ export interface ControllerResponses {
     GET_OUTPUT_ID: string | undefined
     PRESENTER_STATE: ControllerPresenterSnapshot
     PRESENTER_THUMBNAIL_RESULT: ControllerPresenterThumbnailResult
+    /** pictures of the current and next slide of a live PowerPoint deck (data URLs), null when there is none */
+    PPT_IMAGES: { id: string; position: number; current: string | null; next: string | null } | null
     /** answered by the Electron server layer, not the app handler table */
     OUTPUT_FRAME: ControllerOutputFrame
 }

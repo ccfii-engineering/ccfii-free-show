@@ -4,7 +4,8 @@ import { isKeynote, KEYNOTE_UNSUPPORTED } from "../../../common/presentation/key
 import { ToMain } from "../../../types/IPC/ToMain"
 import { sendToMain } from "../../IPC/main"
 import { closeDeck } from "./closeDeck"
-import { cleanupDeckCopies, createDeckCopy } from "./deckCopy"
+import { cleanupDeckCopies, cleanupSlideImages, createDeckCopy, getSlideImageFolder } from "./deckCopy"
+import { SlideImages } from "./slideImages"
 import { compareDeck, readDeckInfo } from "./deckInfo"
 import { MacPowerPoint } from "./macPowerPoint"
 import { chooseProjector } from "./projector"
@@ -39,12 +40,15 @@ interface Deck {
     displayFor?(rect: { x: number; y: number; width: number; height: number }): Promise<string | null>
     setDisplay?(device: string): Promise<string | null>
     restoreDisplay?(previous: string | null): Promise<unknown>
+    /** Windows: export slide `index` (1 based) as a PNG file, when nothing else waits for the connector */
+    exportSlide?(index: number, file: string): Promise<void>
     /** app quit: ends the connector process (Windows) */
     dispose?(immediate?: boolean): Promise<void>
 }
 
 // copies left by an earlier session
 void cleanupDeckCopies()
+void cleanupSlideImages()
 
 // a crash while a deck changed PowerPoint's slideshow screen: put the user's own setting back (Windows only)
 if (process.platform === "win32") {
@@ -67,6 +71,7 @@ export function getPresentationApplications() {
 function sendClearedState() {
     // the session of this launch is over, by any route (failed start, Stop, Clear, replacement, quit)
     sessionState = "ended"
+    stopSlideImages()
     generation++
     lastInfo = emptyInfo
     if (stateUpdater) clearTimeout(stateUpdater)
@@ -76,9 +81,42 @@ function sendClearedState() {
 
 // every state carries the launch token of the app that started this deck, so the app can ignore states of other launches
 let launchToken = ""
+// Slide pictures of the live deck: exported one at a time, published with the state (file paths, only the main process reads them)
+let slideImages: SlideImages | null = null
+let lastState: { id: string; stat: any; info: any } | null = null
+function currentImages() {
+    return { current: slideImages?.current() ?? null, next: slideImages?.next() ?? null }
+}
+// a picture was exported: publish the state again with the new paths
+function republishImages() {
+    if (lastState && sessionState === "live") publish({ ...lastState, images: currentImages() })
+}
+function startSlideImages(show: Deck, slides: number, position: number) {
+    if (!show.exportSlide) return
+    if (!slideImages) {
+        const token = launchToken
+        slideImages = new SlideImages(
+            getSlideImageFolder(token),
+            (index, file) => show.exportSlide!(index, file),
+            () => {
+                if (token === launchToken) republishImages()
+            }
+        )
+    }
+    // the position first, so the first export is the slide that is showing
+    slideImages.setPosition(position)
+    slideImages.setSlides(slides)
+}
+function stopSlideImages() {
+    slideImages?.stop()
+    slideImages = null
+    lastState = null
+    void cleanupSlideImages()
+}
+
 // One way only: booting -> live -> ended. A session that ended can never become live again, whatever a later poll reports.
 let sessionState: "idle" | "booting" | "live" | "ended" = "idle"
-function publish(state: { id?: string; stat?: any; info?: any }) {
+function publish(state: { id?: string; stat?: any; info?: any; images?: { current: string | null; next: string | null } }) {
     sendToMain(ToMain.PRESENTATION_STATE, { ...state, token: launchToken } as any)
 }
 
@@ -272,6 +310,8 @@ let openedPresentation = ""
 let loadedPath = ""
 async function initPresentation(path: string, program = "powerpoint") {
     generation++
+    // the pictures of an earlier launch go with it
+    stopSlideImages()
     lastInfo = emptyInfo
     lastKnownPosition = 1
     lastRawPosition = null
@@ -706,14 +746,22 @@ async function updateState() {
     // the show is over (it ended or was left): FreeShow's outputs go back on top and PowerPoint's screen is restored
     if (stat?.state !== "viewing") void releaseProjector()
 
+    // slide pictures follow the slide that is showing
+    if (stat?.state === "viewing" && !stat.ended) {
+        startSlideImages(show, Number(stat.slides), Number(stat.position))
+        slideImages?.setPosition(Number(stat.position))
+    }
+
     // go live with the position first: titles and notes can fail (e.g. on Windows a quote in a note breaks the connector's JSON; on macOS the package drops curly quotes and emoji)
-    publish({ id, stat, info: lastInfo })
+    lastState = { id, stat, info: lastInfo }
+    publish({ ...lastState, images: currentImages() })
 
     try {
         const info = normalizeInfo(await withTimeout(show.info()))
         if (session !== generation) return
         lastInfo = info
-        publish({ id, stat, info })
+        lastState = { id, stat, info }
+        publish({ ...lastState, images: currentImages() })
     } catch (err) {
         if (currentSlideshow) console.info("INFO", err)
         if (session !== generation) return
@@ -744,6 +792,7 @@ export function normalizeInfo(info: any) {
 export async function shutdownPresentation(immediate = false) {
     if (stateUpdater) clearTimeout(stateUpdater)
     generation++
+    stopSlideImages()
 
     const show = currentSlideshow
 

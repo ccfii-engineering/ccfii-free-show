@@ -7,7 +7,7 @@ import { $, actions, actionTags, activeProject, activeScripture, activeShow, act
 import { hasNewerUpdate } from "./common"
 import { driveConnect } from "./drive"
 import { convertBackgrounds, getOutputStyleTemplateId } from "./remoteTalk"
-import { sendPptStateToAuthorized } from "./pptBroadcast"
+import { sendPptImages, sendPptStateToAuthorized } from "./pptBroadcast"
 import { send } from "./request"
 import { arrayToObject, eachConnection, filterObjectArray, sendData, timedout } from "./sendData"
 
@@ -84,6 +84,7 @@ export function storeSubscriber() {
     const sendPptState = async () => {
         if (await hasNewerUpdate("LISTENER_PPT_STATE", 50)) return
         sendPptStateToAuthorized()
+        void sendPptImages()
     }
     presentationData.subscribe(sendPptState)
     stageShows.subscribe(sendPptState)

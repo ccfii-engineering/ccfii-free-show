@@ -1,9 +1,12 @@
 <script lang="ts">
     import { send } from "../../util/socket"
-    import { isConnected, outData, pptState } from "../../util/stores"
+    import { isConnected, outData, pptImages, pptState } from "../../util/stores"
 
     $: slide = $outData?.slide
     $: state = $pptState && $pptState.id === slide?.id ? $pptState : null
+
+    // the pictures belong to one slide: never show the picture of another position
+    $: images = state && $pptImages && $pptImages.id === state.id && $pptImages.position === state.position ? $pptImages : null
 
     // do not queue a click while offline
     function go(action: "API:previous_slide" | "API:next_slide" | "API:clear_all") {
@@ -20,15 +23,34 @@
         {/if}
     </header>
 
-    <section class="notes" aria-label="Speaker notes">
-        {#if !state}
-            <p class="muted">Waiting for the presentation...</p>
-        {:else if state.notes}
-            <p>{state.notes}</p>
-        {:else}
-            <p class="muted">No notes for this slide.</p>
-        {/if}
-    </section>
+    <div class="body">
+        <div class="slides">
+            {#if state?.ended}
+                <div class="end">End of slideshow</div>
+            {:else if images?.current}
+                <img class="current" src={images.current} alt="Current slide" draggable="false" />
+            {/if}
+        </div>
+
+        <div class="side">
+            {#if images?.next && !state?.ended}
+                <figure class="next">
+                    <figcaption>Next</figcaption>
+                    <img src={images.next} alt="Next slide" draggable="false" />
+                </figure>
+            {/if}
+
+            <section class="notes" aria-label="Speaker notes">
+                {#if !state}
+                    <p class="muted">Waiting for the presentation...</p>
+                {:else if state.notes}
+                    <p>{state.notes}</p>
+                {:else}
+                    <p class="muted">No notes for this slide.</p>
+                {/if}
+            </section>
+        </div>
+    </div>
 
     <button type="button" class="clear" disabled={!$isConnected} on:click={() => go("API:clear_all")}>Clear</button>
 
@@ -70,6 +92,74 @@
         margin: 0;
         font-size: 1.15rem;
         overflow-wrap: anywhere;
+    }
+
+    .body {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        flex: 1;
+        min-height: 0;
+    }
+    .slides,
+    .side {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        min-height: 0;
+    }
+    .side {
+        flex: 1;
+    }
+    .current {
+        width: 100%;
+        max-height: 34vh;
+        object-fit: contain;
+        border-radius: 8px;
+        background: var(--operator-preview, #070707);
+    }
+    .end {
+        padding: 24px;
+        text-align: center;
+        font-size: 1.5rem;
+        font-weight: 700;
+        border-radius: 8px;
+        background: var(--operator-surface, var(--primary-darker));
+    }
+    .next {
+        margin: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+    }
+    .next figcaption {
+        font-size: 0.9rem;
+        color: var(--operator-muted, inherit);
+    }
+    .next img {
+        width: 45%;
+        border-radius: 6px;
+        background: var(--operator-preview, #070707);
+    }
+    /* laptop and desktop: the current slide large on the left, the next slide and the notes on the right */
+    @media (min-width: 1000px) {
+        .body {
+            flex-direction: row;
+        }
+        .slides {
+            flex: 3;
+            justify-content: flex-start;
+        }
+        .current {
+            max-height: none;
+            height: auto;
+        }
+        .side {
+            flex: 2;
+        }
+        .next img {
+            width: 60%;
+        }
     }
 
     .notes {

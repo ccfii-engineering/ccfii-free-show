@@ -283,4 +283,53 @@ describe("WinPowerPoint", () => {
             expect(processes[0].killed).toBe(true)
         })
     })
+
+    describe("slide pictures", () => {
+        it("sends an export only when no other request waits, so stat, next and previous come first", async () => {
+            const { win, processes } = setup()
+            const stat = win.stat()
+            const exported = win.exportSlide(2, "C:\\t\\images-a\\slide-2.png")
+
+            // the export waits behind the stat
+            expect(processes[0].written.map((request) => request.cmd)).toEqual(["stat"])
+            processes[0].reply({ id: processes[0].written[0].id, ok: true, result: { state: "viewing" } })
+            await stat
+            await vi.advanceTimersByTimeAsync(200)
+
+            expect(processes[0].written.map((request) => request.cmd)).toEqual(["stat", "export"])
+            expect(processes[0].written[1].args).toEqual(["", 2, "C:\\t\\images-a\\slide-2.png"])
+            processes[0].reply({ id: processes[0].written[1].id, ok: true, result: { path: "x" } })
+            await exported
+        })
+
+        it("lets a normal request go out while an export is running, and runs the next export only after a short gap", async () => {
+            const { win, processes } = setup()
+            const first = win.exportSlide(1, "a.png")
+            const second = win.exportSlide(2, "b.png")
+            expect(processes[0].written.map((request) => request.cmd)).toEqual(["export"])
+
+            // a step does not wait for the queued exports
+            const next = win.next()
+            expect(processes[0].written.map((request) => request.cmd)).toEqual(["export", "next"])
+
+            processes[0].reply({ id: processes[0].written[0].id, ok: true, result: {} })
+            processes[0].reply({ id: processes[0].written[1].id, ok: true, result: "ok" })
+            await Promise.all([first, next])
+            expect(processes[0].written).toHaveLength(2)
+
+            await vi.advanceTimersByTimeAsync(200)
+            expect(processes[0].written.map((request) => request.cmd)).toEqual(["export", "next", "export"])
+            processes[0].reply({ id: processes[0].written[2].id, ok: true, result: {} })
+            await second
+        })
+
+        it("rejects queued exports when the connector ends", async () => {
+            const { win } = setup()
+            void win.stat().catch(() => {})
+            const queued = win.exportSlide(3, "c.png")
+            const rejected = expect(queued).rejects.toBeTruthy()
+            win.end()
+            await rejected
+        })
+    })
 })

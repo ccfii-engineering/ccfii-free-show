@@ -271,6 +271,9 @@ export const receiver: WebReceiverTable<RemoteResponses> = {
     PPT_STATE: (data) => {
         _set("pptState", data || null)
     },
+    PPT_IMAGES: (data) => {
+        _set("pptImages", data || null)
+    },
     ACTIONS: (data) => {
         _set("actions", data)
     },

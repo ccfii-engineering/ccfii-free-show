@@ -115,6 +115,7 @@ export enum Main {
     ACCESS_SCREEN_PERMISSION = "ACCESS_SCREEN_PERMISSION",
     LIBREOFFICE_CONVERT = "LIBREOFFICE_CONVERT",
     SLIDESHOW_GET_APPS = "SLIDESHOW_GET_APPS",
+    PPT_SLIDE_IMAGE = "PPT_SLIDE_IMAGE",
     START_SLIDESHOW = "START_SLIDESHOW",
     PRESENTATION_CONTROL = "PRESENTATION_CONTROL",
     START = "START",
@@ -257,6 +258,7 @@ export interface MainSendPayloads {
     [Main.REMOTE_MEDIA_PAGE]: RemoteMediaPageIPCRequest
     [Main.REMOTE_MEDIA_RESOLVE]: RemoteMediaPathIPCRequest
     [Main.REMOTE_MEDIA_THUMBNAIL]: RemoteMediaThumbnailIPCRequest
+    [Main.PPT_SLIDE_IMAGE]: { path: string }
     [Main.REMOTE_MEDIA_CLOSE]: RemoteMediaCloseRequest
     [Main.CONTROLLER_PRESENTER_THUMBNAIL]: ControllerPresenterThumbnailIPCRequest
     [Main.READ_FILE]: { path: string }
@@ -374,6 +376,7 @@ export interface MainReturnPayloads {
     [Main.REMOTE_MEDIA_PAGE]: Promise<RemoteMediaPage>
     [Main.REMOTE_MEDIA_RESOLVE]: Promise<RemoteMediaResolvedPath>
     [Main.REMOTE_MEDIA_THUMBNAIL]: Promise<RemoteMediaThumbnail>
+    [Main.PPT_SLIDE_IMAGE]: Promise<string | null>
     [Main.REMOTE_MEDIA_CLOSE]: void
     [Main.CONTROLLER_PRESENTER_THUMBNAIL]: Promise<ControllerPresenterThumbnailResult>
     [Main.READ_FILE]: { content: string }

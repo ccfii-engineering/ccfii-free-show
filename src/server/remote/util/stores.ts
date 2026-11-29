@@ -98,6 +98,7 @@ export let activeTemplateCategory: Writable<string> = writable("all")
 /** template of the first output's style: it overrides what is shown on screen */
 export let outputStyleTemplate: Writable<string | null> = writable(null)
 export let pptState: Writable<RemotePptState | null> = writable(null)
+export let pptImages: Writable<{ id: string; position: number; current: string | null; next: string | null } | null> = writable(null)
 // the PowerPoint view replaces the slide view while the output shows a live deck
 export const pptViewShown = derived([outData, pptState], ([$outData, $pptState]) => isPptViewShown($outData?.slide?.type, $pptState))
 /** what a template tap changes: the whole show, or the slides picked in the show grid */
@@ -169,6 +170,7 @@ export const _ = {
     activeTemplateCategory,
     outputStyleTemplate,
     pptState,
+    pptImages,
     templateScope,
     selectedSlides,
     mediaCache,

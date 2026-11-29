@@ -1,8 +1,10 @@
 import { get } from "svelte/store"
 import { toRemotePptState, type RemotePptState } from "../../common/presentation/pptRemoteState"
-import { REMOTE, STAGE } from "../../types/Channels"
+import { CONTROLLER, REMOTE, STAGE } from "../../types/Channels"
+import { Main } from "../../types/IPC/Main"
 import { getFirstOutput } from "../components/helpers/output"
 import { connections, outputs, presentationData, stageShows } from "../stores"
+import { requestMainResult } from "../IPC/main"
 import { isRemoteConnectionAuthorized } from "./remoteAccess"
 import { resolveStageOutputId } from "./stageOutput"
 
@@ -68,4 +70,75 @@ export function sendPptStateToStageConnection(connectionId: string) {
     const connection = get(connections).STAGE?.[connectionId]
     if (!isStageConnectionAuthorized(connection)) return
     window.api.send(STAGE, { id: connectionId, channel: "PPT_STATE", data: stageStateFor(toRemotePptState(get(presentationData)), connection) })
+}
+
+// ---- slide pictures ----
+// The pictures are files of the main process (our own picture folders). They are read as data URLs and pushed to the same
+// authorized connections that get the notes (Remote: entered, Controller: subscribed), and only when they change for a connection.
+
+export interface PptImages {
+    id: string
+    position: number
+    current: string | null
+    next: string | null
+}
+
+const imageCache = new Map<string, string>()
+const sentImages = new Map<string, string>()
+
+async function loadImage(file: string | null | undefined): Promise<string | null> {
+    if (!file) return null
+    const cached = imageCache.get(file)
+    if (cached) return cached
+
+    const result = await requestMainResult(Main.PPT_SLIDE_IMAGE, { path: file })
+    if (result.status !== "success" || !result.data) return null
+
+    // only the last few pictures are kept
+    imageCache.set(file, result.data)
+    while (imageCache.size > 6) imageCache.delete(imageCache.keys().next().value as string)
+    return result.data
+}
+
+function imageTargets() {
+    const all = get(connections)
+    return [
+        ...Object.keys(all.REMOTE || {})
+            .filter((id) => isRemoteConnectionAuthorized(id))
+            .map((id) => ({ client: REMOTE, id })),
+        ...Object.entries(all.CONTROLLER || {})
+            .filter(([, connection]: [string, any]) => !!connection?.presenter)
+            .map(([id]) => ({ client: CONTROLLER, id }))
+    ]
+}
+
+/** Push the pictures of the current and the next slide to the authorized connections whose pictures changed (null clears them). */
+export async function sendPptImages(only?: { client: typeof REMOTE | typeof CONTROLLER; id: string }) {
+    const data: any = get(presentationData)
+    const state = toRemotePptState(data)
+    const files = state && !state.ended ? data.images : null
+    const key = state ? `${data.token}|${state.id}|${state.position}|${files?.current ?? ""}|${files?.next ?? ""}` : "none"
+
+    let targets = imageTargets()
+    if (only) targets = targets.filter((target) => target.client === only.client && target.id === only.id)
+    targets = targets.filter((target) => sentImages.get(target.client + ":" + target.id) !== key)
+    // forget connections that are gone
+    const live = new Set(imageTargets().map((target) => target.client + ":" + target.id))
+    sentImages.forEach((_value, name) => {
+        if (!live.has(name)) sentImages.delete(name)
+    })
+    if (!targets.length) return
+
+    let message: PptImages | null = null
+    if (state && files) {
+        const [current, next] = await Promise.all([loadImage(files.current), loadImage(files.next)])
+        // the state moved on while the pictures were read: the next push has the right ones
+        if (get(presentationData) !== data) return
+        if (current || next) message = { id: state.id, position: state.position, current, next }
+    }
+
+    targets.forEach((target) => {
+        sentImages.set(target.client + ":" + target.id, key)
+        window.api.send(target.client, { id: target.id, channel: "PPT_IMAGES", data: message })
+    })
 }

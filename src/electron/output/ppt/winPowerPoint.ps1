@@ -212,6 +212,18 @@ function Invoke-Command-Info($path) {
     return @{ titles = [string[]]$titles.ToArray(); notes = [string[]]$notes.ToArray() }
 }
 
+# One slide of OUR presentation as a PNG (the slide's final state, no click animation progress), width 1280 and the height of the
+# slide's own aspect ratio. One slide per request, so no other command waits long.
+function Invoke-Command-Export($path, $index, $outFile) {
+    $deck = Get-Deck $path
+    $width = 1280
+    $height = [int][math]::Round($width * [double]$deck.PageSetup.SlideHeight / [double]$deck.PageSetup.SlideWidth)
+    $folder = [System.IO.Path]::GetDirectoryName([string]$outFile)
+    if (-not (Test-Path -LiteralPath $folder)) { New-Item -ItemType Directory -Path $folder -Force | Out-Null }
+    $deck.Slides.Item([int]$index).Export([string]$outFile, "PNG", $width, $height)
+    return @{ path = [string]$outFile; width = $width; height = $height }
+}
+
 function Invoke-Command-Next($path) { (Get-View (Get-Deck $path)).Next(); return "ok" }
 function Invoke-Command-Previous($path) { (Get-View (Get-Deck $path)).Previous(); return "ok" }
 function Invoke-Command-Stop($path) { (Get-View (Get-Deck $path)).Exit(); return "ok" }
@@ -248,6 +260,7 @@ while ($true) {
             "info" { Invoke-Command-Info $path }
             "close" { Invoke-Command-Close $path }
             "displayFor" { Invoke-Command-DisplayFor $request.args[0] $request.args[1] $request.args[2] $request.args[3] }
+            "export" { Invoke-Command-Export $path $request.args[1] $request.args[2] }
             "setDisplay" { Invoke-Command-SetDisplay $path }
             "restoreDisplay" { Invoke-Command-RestoreDisplay $path }
             default { throw "Unknown command: $($request.cmd)" }

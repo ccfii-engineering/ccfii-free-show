@@ -1,5 +1,6 @@
 import { get } from "svelte/store"
 import { toRemotePptState } from "../../common/presentation/pptRemoteState"
+import { sendPptImages } from "./pptBroadcast"
 import { uid } from "uid"
 import type { OutData } from "../../types/Output"
 import type { OutSlide, Show } from "../../types/Show"
@@ -410,6 +411,7 @@ export async function initializeRemote(id: string) {
     sendData(REMOTE, { id, channel: "OUT" })
     sendData(REMOTE, { id, channel: "OUT_DATA" })
     window.api.send(REMOTE, { id, channel: "PPT_STATE", data: toRemotePptState(get(presentationData)) })
+    void sendPptImages({ client: REMOTE, id })
 
     // Send additional data
     send(REMOTE, ["SCRIPTURE"], get(scriptures))

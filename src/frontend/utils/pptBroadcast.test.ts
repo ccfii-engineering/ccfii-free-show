@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const first = vi.hoisted(() => ({ id: "o1" }))
+const ipc = vi.hoisted(() => ({ requestMainResult: vi.fn() }))
+vi.mock("../IPC/main", () => ({ requestMainResult: (...args: any[]) => ipc.requestMainResult(...args) }))
 vi.mock("../components/helpers/output", () => ({ getFirstOutput: () => ({ id: first.id }) }))
 import { setOutputs } from "../outputState/outputs.svelte"
 import { connections, presentationData, remotePassword, stageShows } from "../stores"
 import { resolveStageOutputId } from "./stageOutput"
-import { pptStateForStageLayout, sendPptStateToAuthorized, sendPptStateToStageConnection } from "./pptBroadcast"
+import { pptStateForStageLayout, sendPptImages, sendPptStateToAuthorized, sendPptStateToStageConnection } from "./pptBroadcast"
 
 const send = vi.fn()
 
@@ -136,5 +138,67 @@ describe("PPT_STATE broadcast", () => {
         setOutputs({ a: { id: "a", enabled: true, name: "A", out: { slide: { type: "ppt", id: "deck.pptx", launchToken: "old" } } }, b: { id: "b", enabled: true, name: "B", out: {} } } as never)
         sendPptStateToAuthorized()
         expect(send.mock.calls.every((c) => c[1].data === null)).toBe(true)
+    })
+
+    describe("slide pictures", () => {
+        const withImages = (extra: any = {}) => presentationData.set({ id: "deck.pptx", token: "t1", stat: { state: "viewing", position: 2, slides: 4 }, info: { titles: ["a", "b"], notes: ["x", "y"] }, images: { current: "/tmp/freeshow-ppt/images-t1/slide-2.png", next: "/tmp/freeshow-ppt/images-t1/slide-3.png" }, ...extra })
+
+        beforeEach(() => {
+            ipc.requestMainResult.mockReset()
+            ipc.requestMainResult.mockImplementation(async (_channel: string, data: { path: string }) => ({ status: "success", data: "data:" + data.path }))
+            withImages()
+        })
+
+        it("sends the pictures only to Remote connections that entered and Controller connections that subscribed", async () => {
+            connections.set({
+                REMOTE: { entered: { entered: true }, waiting: { entered: false }, fresh: {} },
+                CONTROLLER: { presenter: { presenter: true }, plain: {} }
+            } as never)
+
+            await sendPptImages()
+
+            const targets = send.mock.calls.map((c) => `${c[0]}:${c[1].id}`).sort()
+            expect(targets).toEqual(["CONTROLLER:presenter", "REMOTE:entered"])
+            expect(send.mock.calls[0][1]).toMatchObject({ channel: "PPT_IMAGES", data: { id: "deck.pptx", position: 2, current: "data:/tmp/freeshow-ppt/images-t1/slide-2.png", next: "data:/tmp/freeshow-ppt/images-t1/slide-3.png" } })
+        })
+
+        it("never reads or sends a picture when nobody is authorized", async () => {
+            connections.set({ REMOTE: { waiting: { entered: false } }, CONTROLLER: { plain: {} } } as never)
+            await sendPptImages()
+            expect(send).not.toHaveBeenCalled()
+            expect(ipc.requestMainResult).not.toHaveBeenCalled()
+        })
+
+        it("sends again only when the pictures or the position change, and a new connection gets them once", async () => {
+            connections.set({ REMOTE: { a: { entered: true } } } as never)
+            await sendPptImages()
+            await sendPptImages()
+            expect(send).toHaveBeenCalledTimes(1)
+
+            withImages({ stat: { state: "viewing", position: 3, slides: 4 }, images: { current: "/tmp/freeshow-ppt/images-t1/slide-3.png", next: null } })
+            await sendPptImages()
+            expect(send).toHaveBeenCalledTimes(2)
+            expect(send.mock.calls[1][1].data).toMatchObject({ position: 3, current: "data:/tmp/freeshow-ppt/images-t1/slide-3.png", next: null })
+
+            connections.set({ REMOTE: { a: { entered: true }, b: { entered: true } } } as never)
+            await sendPptImages({ client: "REMOTE", id: "b" })
+            expect(send).toHaveBeenCalledTimes(3)
+            expect(send.mock.calls[2][1].id).toBe("b")
+        })
+
+        it("clears the pictures at the end screen and when the deck is gone", async () => {
+            connections.set({ REMOTE: { a: { entered: true } } } as never)
+            await sendPptImages()
+
+            withImages({ stat: { state: "viewing", position: null, slides: 4 } })
+            await sendPptImages()
+            expect(send.mock.calls[1][1].data).toBeNull()
+
+            presentationData.set({})
+            await sendPptImages()
+            expect(send.mock.calls[2][1].data).toBeNull()
+            await sendPptImages()
+            expect(send.mock.calls.length).toBe(3)
+        })
     })
 })

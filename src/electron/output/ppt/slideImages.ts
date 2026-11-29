@@ -1,0 +1,102 @@
+import fs from "fs"
+import os from "os"
+import path from "path"
+import { getDeckCopyFolder } from "./deckCopy"
+
+// Pictures of the slides of a live deck (1280 px wide PNG, the slide's final state). They are exported lazily and one at a time:
+// the current slide first, then the next two, then the rest in the background.
+
+/** 1 based slide numbers in the order they are exported */
+export function exportOrder(position: number, slides: number): number[] {
+    const first = Math.min(Math.max(Math.floor(position) || 1, 1), Math.max(slides, 1))
+    const order: number[] = []
+    for (let index = first; index <= Math.min(first + 2, slides); index++) order.push(index)
+    for (let index = 1; index <= slides; index++) if (!order.includes(index)) order.push(index)
+    return order
+}
+
+export class SlideImages {
+    private files = new Map<number, string>()
+    private failed = new Set<number>()
+    private slides = 0
+    private position = 1
+    private running = false
+    private stopped = false
+
+    constructor(
+        private folder: string,
+        private exportSlide: (index: number, file: string) => Promise<void>,
+        private onChange: () => void
+    ) {}
+
+    setSlides(count: number) {
+        if (count === this.slides) return
+        this.slides = count
+        void this.pump()
+    }
+
+    setPosition(position: number) {
+        if (!Number.isFinite(position) || position < 1) return
+        this.position = position
+        void this.pump()
+    }
+
+    current(): string | null {
+        return this.files.get(this.position) ?? null
+    }
+
+    next(): string | null {
+        return this.files.get(this.position + 1) ?? null
+    }
+
+    stop() {
+        this.stopped = true
+        this.files.clear()
+    }
+
+    private async pump() {
+        if (this.running || this.stopped) return
+        this.running = true
+        try {
+            while (!this.stopped) {
+                const index = exportOrder(this.position, this.slides).find((slide) => !this.files.has(slide) && !this.failed.has(slide))
+                if (!index) break
+
+                const file = path.join(this.folder, `slide-${index}.png`)
+                try {
+                    await this.exportSlide(index, file)
+                    if (this.stopped) break
+                    this.files.set(index, file)
+                    this.onChange()
+                } catch {
+                    // this slide stays without a picture, the others go on
+                    this.failed.add(index)
+                }
+            }
+        } finally {
+            this.running = false
+        }
+    }
+}
+
+const maxImageBytes = 3 * 1024 * 1024
+const imageFile = /^slide-\d+\.png$/
+
+/**
+ * The picture as a data URL, or null. Only `slide-<n>.png` inside an `images-<token>` folder of our own folder is read (checked on
+ * the real path), so this can never be used to read another file.
+ */
+export async function readSlideImage(file: string, root: string = os.tmpdir()): Promise<string | null> {
+    try {
+        const base = await fs.promises.realpath(getDeckCopyFolder(root))
+        const real = await fs.promises.realpath(file)
+        const folder = path.dirname(real)
+        if (path.dirname(folder) !== base || !/^images-[A-Za-z0-9_-]+$/.test(path.basename(folder)) || !imageFile.test(path.basename(real))) return null
+
+        const stat = await fs.promises.stat(real)
+        if (!stat.isFile() || stat.size > maxImageBytes) return null
+        return `data:image/png;base64,${(await fs.promises.readFile(real)).toString("base64")}`
+    } catch {
+        return null
+    }
+}

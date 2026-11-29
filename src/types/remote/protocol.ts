@@ -204,6 +204,8 @@ export interface RemoteResponses extends RemoteApiResponses {
     OUTPUT_STYLE_TEMPLATE: string | null
     /** current PowerPoint/Keynote controller slide (position, title, notes), or null when none is running */
     PPT_STATE: RemotePptState | null
+    /** pictures (data URLs) of the current and the next slide of the live deck, for the position they were made for */
+    PPT_IMAGES: { id: string; position: number; current: string | null; next: string | null } | null
     ACTIONS: { [key: string]: Action }
     ACTION_TAGS: { [key: string]: Tag }
     VARIABLES: { [key: string]: Variable }

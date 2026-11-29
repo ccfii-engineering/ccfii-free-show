@@ -61,3 +61,34 @@ export async function cleanupDeckCopies(keepPath: string = "", root: string = os
         }
     }
 }
+
+const imagesName = /^images-[A-Za-z0-9_-]+$/
+
+/** The folder for the slide pictures of one launch, inside our own folder: `freeshow-ppt/images-<token>`. */
+export function getSlideImageFolder(token: string, root: string = os.tmpdir()) {
+    return path.join(getDeckCopyFolder(root), "images-" + (safeCopyToken(token) || "x"))
+}
+
+/** Delete the picture folders except the one of `keepToken`. Only real folders with our name directly in our folder are touched. */
+export async function cleanupSlideImages(keepToken: string = "", root: string = os.tmpdir()) {
+    const folder = getDeckCopyFolder(root)
+    let names: string[] = []
+    try {
+        names = await fs.promises.readdir(folder)
+    } catch {
+        return
+    }
+
+    const keep = keepToken ? "images-" + safeCopyToken(keepToken) : ""
+    for (const name of names) {
+        if (!imagesName.test(name) || name === keep) continue
+
+        const dir = path.join(folder, name)
+        try {
+            const stat = await fs.promises.lstat(dir)
+            if (stat.isDirectory() && !stat.isSymbolicLink()) await fs.promises.rm(dir, { recursive: true, force: true })
+        } catch {
+            // in use or gone: the next cleanup retries
+        }
+    }
+}

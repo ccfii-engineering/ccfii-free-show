@@ -21,6 +21,9 @@
     let awaitingPresenterState = true
     let outputId = ""
     let presenterState: PresenterState | null = null
+    // pictures of the live PowerPoint deck: only for the position they were made for
+    let pptImages: { id: string; position: number; current: string | null; next: string | null } | null = null
+    $: pptPicture = presenterState?.ppt && pptImages && pptImages.position === presenterState.ppt.position ? pptImages : null
     let presenterThumbnails: Record<string, string> = {}
     let assetRevision = -1
     let assetQueue: string[] = []
@@ -78,6 +81,7 @@
             outputId = data || ""
         },
         PRESENTER_STATE: (data) => updatePresenterState(data as PresenterState),
+        PPT_IMAGES: (data) => (pptImages = data),
         PRESENTER_THUMBNAIL_RESULT: (data) => receivePresenterThumbnail(data)
     })
 
@@ -287,6 +291,8 @@
                 </div>
                 {#if presenterState?.current}
                     <PresenterPreview preview={presenterState.current} thumbnails={presenterThumbnails} />
+                {:else if presenterState?.ppt && pptPicture?.current && !presenterState.ppt.ended}
+                    <img class="ppt-picture" src={pptPicture.current} alt={pptLabel} draggable="false" />
                 {:else if presenterState?.ppt}
                     <div class="preview-frame preview-empty" role="img" aria-label={pptLabel}>{pptLabel}</div>
                 {:else}
@@ -302,6 +308,8 @@
                 </div>
                 {#if presenterState?.next}
                     <PresenterPreview preview={presenterState.next} thumbnails={presenterThumbnails} />
+                {:else if presenterState?.ppt && pptPicture?.next && !presenterState.ppt.ended}
+                    <img class="ppt-picture" src={pptPicture.next} alt="Next slide" draggable="false" />
                 {:else}
                     <div class="preview-frame preview-empty" role="img" aria-label={presenterState?.atEnd ? "End of show" : "No next slide preview"}>
                         {presenterState?.atEnd ? "End of show" : "No next slide preview"}
@@ -945,5 +953,13 @@
             animation-duration: 0.01ms !important;
             animation-iteration-count: 1 !important;
         }
+    }
+
+    .ppt-picture {
+        width: 100%;
+        aspect-ratio: 16 / 9;
+        object-fit: contain;
+        border-radius: 8px;
+        background: var(--operator-preview, #070707);
     }
 </style>
