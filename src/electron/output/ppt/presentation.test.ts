@@ -8,7 +8,8 @@ const h = vi.hoisted(() => ({
     stat: { state: "viewing", position: 3, slides: 3 } as any,
     info: { titles: ["a", "b", "c"], notes: ["x", "y", "z"] } as any,
     infoError: undefined as any,
-    startGate: undefined as undefined | Promise<void>
+    startGate: undefined as undefined | Promise<void>,
+    stopGate: undefined as undefined | Promise<void>
 }))
 
 vi.mock("slideshow", () => ({
@@ -21,7 +22,9 @@ vi.mock("slideshow", () => ({
         start = vi.fn(async () => {
             await h.startGate
         })
-        stop = vi.fn(async () => {})
+        stop = vi.fn(async () => {
+            await h.stopGate
+        })
         end = vi.fn()
         stat = vi.fn(async () => h.stat)
         info = vi.fn(async () => {
@@ -51,6 +54,7 @@ beforeEach(() => {
     h.sent.mockReset()
     h.infoError = undefined
     h.startGate = undefined
+    h.stopGate = undefined
     h.stat = { state: "viewing", position: 3, slides: 3 }
     h.info = { titles: ["a", "b", "c"], notes: ["x", "y", "z"] }
 })
@@ -242,6 +246,73 @@ describe("launch token and queued actions", () => {
 
         await vi.waitFor(() => expect(h.instances).toHaveLength(2))
         await vi.waitFor(() => expect(h.sent.mock.calls.some((c) => c[1]?.token === "t2" && c[1]?.id === "deck.pptx")).toBe(true))
+    })
+})
+
+describe("queued actions and stalled polls", () => {
+    it("runs a queued stop as soon as start() resolves, without waiting for a poll", async () => {
+        const { startSlideshow, presentationControl } = await load()
+        let release = () => {}
+        h.startGate = new Promise<void>((resolve) => (release = resolve))
+        const starting = startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
+        await vi.waitFor(() => expect(h.instances).toHaveLength(1))
+        // a poll that never answers would block the old order
+        h.instances[0].stat.mockImplementation(() => new Promise(() => {}))
+
+        await presentationControl({ action: "stop" })
+        release()
+        await starting
+
+        await vi.waitFor(() => expect(h.instances[0].stop).toHaveBeenCalled())
+        expect(h.instances[0].stat).not.toHaveBeenCalled()
+    })
+
+    it("times out a stalled poll, clears the state and keeps polling", async () => {
+        vi.useFakeTimers()
+        try {
+            const { startSlideshow } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
+            h.instances[0].stat.mockImplementation(() => new Promise(() => {}))
+            h.sent.mockClear()
+
+            await vi.advanceTimersByTimeAsync(5000)
+            await vi.advanceTimersByTimeAsync(4100)
+            expect(h.sent.mock.calls.some((c) => c[1] && c[1].id === undefined)).toBe(true)
+
+            await vi.advanceTimersByTimeAsync(5000)
+            expect(h.instances[0].stat.mock.calls.length).toBeGreaterThanOrEqual(3)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it("queues a start that arrives while the old deck is closing", async () => {
+        const { startSlideshow, presentationControl } = await load()
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
+        let release = () => {}
+        h.stopGate = new Promise<void>((resolve) => (release = resolve))
+
+        await presentationControl({ action: "stop" })
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t2" })
+        expect(h.instances).toHaveLength(1)
+
+        release()
+        await vi.waitFor(() => expect(h.instances).toHaveLength(2))
+        await vi.waitFor(() => expect(h.sent.mock.calls.some((c) => c[1]?.token === "t2" && c[1]?.id === "deck.pptx")).toBe(true))
+    })
+
+    it("drops a queued start when a stop follows it during closing", async () => {
+        const { startSlideshow, presentationControl } = await load()
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
+        let release = () => {}
+        h.stopGate = new Promise<void>((resolve) => (release = resolve))
+
+        await presentationControl({ action: "stop" })
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t2" })
+        await presentationControl({ action: "stop" })
+        release()
+        await vi.waitFor(() => expect(h.sent.mock.calls.some((c) => c[1] && c[1].id === undefined)).toBe(true))
+        expect(h.instances).toHaveLength(1)
     })
 })
 

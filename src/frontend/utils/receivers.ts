@@ -183,7 +183,7 @@ const receiveOUTPUTasMAIN: any = {
     },
     PLAYBACK_STATE: (msg: any) => publishPlaybackReport(msg),
     // the output window drew the first frame of the PowerPoint window capture
-    MAIN_PPT_FRAME: (msg: { id?: string }) => pptLaunch.onFrame(msg?.id || ""),
+    MAIN_PPT_FRAME: (msg: { id?: string; outputId?: string; token?: string }) => pptLaunch.onFrame({ path: msg?.id || "", outputId: msg?.outputId || "", token: msg?.token || "" }),
     MAIN_VIDEO_ENDED: async (msg) => {
         if (!msg || clearing.includes(msg.id)) return
         clearing.push(msg.id)

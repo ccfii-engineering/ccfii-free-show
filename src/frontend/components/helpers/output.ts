@@ -130,7 +130,8 @@ export function setOutput(type: string, data: any, toggle = false, outputId = ""
             const currentBackground = get(outputs)[outs?.[0]]?.out?.background || {}
             const mediaData = get(media)[currentBackground.path || ""] || {}
             const mediaType = getMediaLayerType(currentBackground.path || "", mediaData)
-            if (mediaType === "foreground") clearBackground()
+            // a PowerPoint deck clears it per output once its window has a frame
+            if (mediaType === "foreground" && data.type !== "ppt") clearBackground()
         }
 
         let toggleState = false

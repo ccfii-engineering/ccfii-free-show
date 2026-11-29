@@ -342,13 +342,22 @@
     // (also on a restart: the old capture stays until the new window has a frame)
     $: pptScreenId = !presentationCleared && layers.includes("slide") && slide?.type === "ppt" ? slide.screen?.id || "" : ""
     let pptShownId = ""
-    $: if (!pptScreenId) pptShownId = ""
+    // keep the shown window while the slide briefly has no screen (restart), drop it when the slide is gone
+    $: if (presentationCleared || !layers.includes("slide") || slide?.type !== "ppt") pptShownId = ""
     function pptFrame(id: string) {
         if (id !== pptScreenId) return
         pptShownId = id
-        // the app moves the launch to "on air" and clears the background from this report
-        if ($currentWindow === "output" && slide?.id) send(OUTPUT, ["MAIN_PPT_FRAME"], { id: slide.id, outputId })
         updateSlide()
+    }
+    // tell the app this output shows the deck, once per launch (also when a restart reuses the same window)
+    let reportedLaunch = ""
+    $: reportPptFrame(pptShownId && pptShownId === pptScreenId ? slide?.launchToken || "" : "", slide?.id || "")
+    function reportPptFrame(token: string, path: string) {
+        if (!token || token === reportedLaunch) return
+        // only the real output window reports, not a mirror or preview
+        if ($currentWindow !== "output" || mirror || preview || !outputId || !path) return
+        reportedLaunch = token
+        send(OUTPUT, ["MAIN_PPT_FRAME"], { id: path, outputId, token })
     }
     function updateSlide() {
         // update clearing variable before setting slide value (used for conditions to not show up again while clearing)

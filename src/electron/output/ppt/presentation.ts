@@ -38,8 +38,8 @@ let starting = false
 let pendingStart: { path: string; program: string; token?: string } | null = null
 let stopQueued = false
 export async function startSlideshow(data: { path: string; program: string; token?: string }) {
-    if (closing) return
-    if (starting) {
+    if (closing || starting) {
+        // kept and run when the current start or close ends
         pendingStart = data
         stopQueued = false
         return
@@ -115,6 +115,12 @@ function stopSlideshow() {
         closing = false
         openedPresentation = ""
         sendClearedState()
+
+        if (pendingStart) {
+            const next = pendingStart
+            pendingStart = null
+            void startSlideshow(next)
+        }
 
         setTimeout(() => {
             alwaysOnTopDisabled.forEach((id) => {
@@ -205,6 +211,9 @@ async function initPresentation(path: string, program = "powerpoint") {
         return
     }
 
+    // a stop or newer start is waiting: run it now, without polling the old deck first
+    if (stopQueued || pendingStart) return
+
     // focus on main window instead of PowerPoint window (seemingly not working)
     getMainWindow()?.focus()
 
@@ -249,9 +258,10 @@ const presentationActions = {
 }
 
 export async function presentationControl(data: { action: string }) {
-    if (data.action === "stop" && starting) {
+    if (data.action === "stop" && (starting || closing)) {
         pendingStart = null
-        stopQueued = true
+        // while closing, the stop is already happening
+        if (starting) stopQueued = true
         return
     }
     if (!currentSlideshow) return
@@ -267,6 +277,15 @@ export async function presentationControl(data: { action: string }) {
 }
 
 let stateUpdater: NodeJS.Timeout | null = null
+// a stalled poll must not block the next one or a stop
+const pollTimeout = 4000
+function withTimeout<T>(promise: Promise<T>): Promise<T> {
+    let timer: NodeJS.Timeout
+    const timeout = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject("presentation app did not answer"), pollTimeout)
+    })
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
+}
 // changes when a session starts or ends, so a poll that was already running cannot publish old state
 let generation = 0
 const emptyInfo = { titles: [] as string[], notes: [] as string[] }
@@ -280,7 +299,7 @@ async function updateState() {
 
     let stat: any
     try {
-        stat = (await show.stat()) || {}
+        stat = (await withTimeout(show.stat())) || {}
     } catch (err) {
         if (currentSlideshow) console.info("STAT", err)
         if (session !== generation) return
@@ -296,7 +315,7 @@ async function updateState() {
     publish({ id, stat, info: lastInfo })
 
     try {
-        const info = normalizeInfo(await show.info())
+        const info = normalizeInfo(await withTimeout(show.info()))
         if (session !== generation) return
         lastInfo = info
         publish({ id, stat, info })

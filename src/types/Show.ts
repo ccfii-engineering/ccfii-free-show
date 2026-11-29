@@ -620,6 +620,7 @@ export interface OutSlide {
     page?: number // PDF
     pages?: number // PDF
     screen?: { id: string; name?: string } // PPT
+    launchToken?: string // PPT: the Controller launch that put this slide on the output
 
     translations?: number // scripture translations count (for style template)
     attributionString?: string // scripture custom attributionString

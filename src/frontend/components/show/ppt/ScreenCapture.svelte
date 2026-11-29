@@ -9,7 +9,8 @@
     import T from "../../helpers/T.svelte"
     import Window from "../../output/Window.svelte"
     import Center from "../../system/Center.svelte"
-    import { findSlideshowWindows } from "./windowMatch"
+    import { pptChoosing } from "./pptLaunchInstance"
+    import { findSlideshowWindows, isSavedWindowAllowed, orderForChooser } from "./windowMatch"
 
     export let path = ""
 
@@ -32,22 +33,29 @@
     let chooseWindow: any[] = []
     let chosenWindow: any = null
 
+    // every window and the likely ones, for the chooser
+    let allWindows: any[] = []
+    let likelyWindows: any[] = []
+
     function receiveWindows(a: any) {
         chosenWindow = null
+        allWindows = a || []
 
+        let fileName = getFileName(path)
+        let appName = ($special.presentationApp || "PowerPoint").split(" ")[0]
+
+        // a saved window must still not be a browser or the editor window, and must still exist
         let savedScreen = $projects[$activeProject || ""]?.shows?.find((a) => a.id === path)?.data?.screenName
-        if (savedScreen) {
-            let window = a.find((a) => a.name === savedScreen)
+        if (savedScreen && isSavedWindowAllowed(savedScreen, fileName, appName)) {
+            let window = allWindows.find((a) => a.name === savedScreen)
             if (window) {
                 selectWindow(window)
                 return
             }
         }
 
-        let fileName = getFileName(path)
-        let appName = ($special.presentationApp || "PowerPoint").split(" ")[0]
-
-        const { match, choices } = findSlideshowWindows(a || [], fileName, appName)
+        const { match, choices } = findSlideshowWindows(allWindows, fileName, appName)
+        likelyWindows = choices
 
         if (match.length === 1) {
             selectWindow(match[0])
@@ -70,6 +78,7 @@
         if (findWindowTimeout) clearTimeout(findWindowTimeout)
 
         chosenWindow = screenData
+        if (save) pptChoosing.set(false)
 
         // save chosen screen in project item
         if (save) {
@@ -96,7 +105,20 @@
     }
 </script>
 
-{#if chosenWindow}
+{#if $pptChoosing && allWindows.length}
+    <!-- no frame arrived in time: pick the window, whatever was selected on its own -->
+    <div style="display: flex;flex-direction: column;width: 100%;height: 100%;">
+        <p style="padding: 0 10px;"><T id="presentation_control.choose_window" />:</p>
+        <div class="choose">
+            {#each orderForChooser(allWindows, likelyWindows).slice(0, 12) as screen (screen.id)}
+                <div class="screen" role="button" tabindex="0" on:click={() => selectWindow(screen, true)} on:keydown={triggerClickOnEnterSpace}>
+                    <Window id={screen.id} class="media" style="width: 100%;height: 100%;pointer-events: none;position: absolute;" />
+                    <p data-title={screen.name}>{screen.id === chosenWindow?.id ? "\u2713 " : ""}{screen.name}</p>
+                </div>
+            {/each}
+        </div>
+    </div>
+{:else if chosenWindow}
     <!-- WIP save a snapshot of the first slide to preview? -->
     <Window id={chosenWindow.id} class="media" style="width: 100%;height: 100%;pointer-events: none;position: absolute;" />
 {:else if chooseWindow.length}
@@ -121,9 +143,12 @@
         height: 100%;
 
         display: flex;
+        flex-wrap: wrap;
     }
 
     .screen {
+        min-width: 200px;
+        min-height: 120px;
         position: relative;
         display: flex;
         flex-direction: column;

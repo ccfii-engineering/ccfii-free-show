@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { findSlideshowWindows } from "./windowMatch"
+import { findSlideshowWindows, isSavedWindowAllowed, orderForChooser } from "./windowMatch"
 
 const w = (name: string, id = name) => ({ id, name })
 const find = (windows: { id: string; name: string }[], file: string) => findSlideshowWindows(windows, file, "PowerPoint")
@@ -77,5 +77,22 @@ describe("findSlideshowWindows", () => {
 
     it("returns nothing when nothing matches", () => {
         expect(find([w("Browser")], "deck.pptx")).toEqual({ match: [], choices: [] })
+    })
+
+    it("does not read the deck name as a slideshow title", () => {
+        const result = findSlideshowWindows([w("Diaporama.pptx - PowerPoint")], "Diaporama.pptx", "PowerPoint")
+        expect(result.match).toEqual([])
+        expect(result.choices).toHaveLength(1)
+    })
+
+    it("applies browser and editor rejections to a saved window title", () => {
+        expect(isSavedWindowAllowed("PowerPoint Slide Show - deck.pptx", "deck.pptx", "PowerPoint")).toBe(true)
+        expect(isSavedWindowAllowed("deck.pptx - PowerPoint", "deck.pptx", "PowerPoint")).toBe(false)
+        expect(isSavedWindowAllowed("PowerPoint Slide Show - deck.pptx - Google Chrome", "deck.pptx", "PowerPoint")).toBe(false)
+    })
+
+    it("lists every window for the chooser, likely ones first", () => {
+        const all = [w("Terminal"), w("PowerPoint Slide Show - deck.pptx"), w("Mail")]
+        expect(orderForChooser(all, [all[1]]).map((a) => a.name)).toEqual(["PowerPoint Slide Show - deck.pptx", "Terminal", "Mail"])
     })
 })

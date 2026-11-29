@@ -42,17 +42,37 @@ export function findSlideshowWindows(windows: CaptureWindow[], fileName: string,
     const app = normalizeTitle(appName)
     if (!file) return { match: [], choices: [] }
 
-    const apps = [...new Set([app, "powerpoint", "keynote"].filter(Boolean))]
-    const list = windows.filter((window) => window?.name).map((window) => ({ window, segments: segmentsOf(normalizeTitle(window.name)) }))
+    const list = windows.filter((window) => window?.name).map((window) => ({ window, parts: analyze(window.name, file, base, app) }))
 
-    const isDeck = (segments: string[]) => segments.some((part) => part === file || part === base)
-    const isApp = (segments: string[]) => segments.some((part) => apps.includes(part))
-    const isSlideshow = (segments: string[]) => segments.some((part) => slideshowTitle.test(part))
-    const isEditor = (segments: string[]) => !isSlideshow(segments) && (segments[0] === file || segments[0] === base) && isApp(segments.slice(1))
-    const isBrowser = (segments: string[]) => segments.some((part) => browserName.test(part))
-
-    const match = list.filter(({ segments }) => isDeck(segments) && (isApp(segments) || isSlideshow(segments)) && !isEditor(segments) && !isBrowser(segments)).map((a) => a.window)
-    const choices = list.filter(({ segments }) => isDeck(segments) || isApp(segments) || isSlideshow(segments)).map((a) => a.window)
+    const match = list.filter(({ parts: p }) => p.isDeck && (p.isApp || p.isSlideshow) && !p.isEditor && !p.isBrowser).map((a) => a.window)
+    const choices = list.filter(({ parts: p }) => p.isDeck || p.isApp || p.isSlideshow).map((a) => a.window)
 
     return { match, choices }
+}
+
+// app and slideshow words are read from the segments that are not the deck name ("Diaporama.pptx - PowerPoint" is not a slideshow)
+function analyze(title: string, file: string, base: string, app: string) {
+    const apps = [...new Set([app, "powerpoint", "keynote"].filter(Boolean))]
+    const segments = segmentsOf(normalizeTitle(title))
+    const isDeckPart = (part: string) => part === file || part === base
+    const others = segments.filter((part) => !isDeckPart(part))
+
+    const isDeck = segments.some(isDeckPart)
+    const isApp = others.some((part) => apps.includes(part))
+    const isSlideshow = others.some((part) => slideshowTitle.test(part))
+    const isEditor = !isSlideshow && isDeckPart(segments[0]) && isApp
+    const isBrowser = segments.some((part) => browserName.test(part))
+    return { isDeck, isApp, isSlideshow, isEditor, isBrowser }
+}
+
+/** A window the operator picked earlier must still not be a browser or the editor window. */
+export function isSavedWindowAllowed(title: string, fileName: string, appName: string) {
+    const parts = analyze(title, normalizeTitle(fileName), normalizeTitle(baseName(fileName)), normalizeTitle(appName))
+    return !parts.isBrowser && !parts.isEditor
+}
+
+/** All windows for the chooser: likely ones first, the rest after, nothing twice. */
+export function orderForChooser(windows: CaptureWindow[], likely: CaptureWindow[]): CaptureWindow[] {
+    const ids = new Set(likely.map((window) => window.id))
+    return [...likely, ...windows.filter((window) => window?.name && !ids.has(window.id))]
 }

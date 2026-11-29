@@ -10,8 +10,17 @@ export interface LaunchEffects {
     newToken(): string
     start(request: { path: string; program: string; token: string }): void
     stop(): void
-    showSlide(path: string, name: string): void
-    clearBackground(): void
+    /** put the ppt slide (carrying the launch token) on the outputs */
+    showSlide(path: string, name: string, token: string): void
+    /** active outputs that now show the ppt slide */
+    targetOutputs(): string[]
+    clearBackground(outputId: string): void
+    /** take a slide that never got a frame back down */
+    clearSlide(): void
+    /** forget the presentation data (no live deck) */
+    resetState(): void
+    /** show or hide the window chooser, even if a window was selected on its own */
+    chooseWindow(on: boolean): void
     alert(message: string): void
     setTimer(run: () => void, ms: number): unknown
     clearTimer(handle: unknown): void
@@ -23,15 +32,21 @@ export interface LaunchOptions {
     frameMs?: number
 }
 
+export interface PptFrame {
+    path: string
+    outputId: string
+    token: string
+}
+
 export interface PptLaunch {
     phase(): LaunchPhase
     path(): string
     launch(path: string, program: string, name: string): void
     /** returns whether the app may store this state as the current presentation data */
     onState(data: any): boolean
-    /** the output window drew its first frame of the deck's window capture */
-    onFrame(path: string): void
-    /** clear, clear all, another show or stop: ends a launch that is not on air yet */
+    /** an output window drew its first frame of the deck's window capture */
+    onFrame(frame: PptFrame): void
+    /** clear, clear all, another show or stop: ends a launch */
     cancel(): void
     cancelUnless(path: string): void
 }
@@ -45,6 +60,8 @@ export function createPptLaunch(fx: LaunchEffects, options: LaunchOptions = {}):
     let path = ""
     let name = ""
     let timer: unknown = null
+    let targets = new Set<string>()
+    let ready = new Set<string>()
 
     function setPhase(next: LaunchPhase) {
         phase = next
@@ -62,9 +79,12 @@ export function createPptLaunch(fx: LaunchEffects, options: LaunchOptions = {}):
     function launch(nextPath: string, program: string, nextName: string) {
         // a restart follows the same rules: the old output stays on air until the new deck has a frame
         stopTimer()
+        fx.chooseWindow(false)
         token = fx.newToken()
         path = nextPath
         name = nextName
+        targets = new Set()
+        ready = new Set()
         setPhase("booting")
         fx.start({ path, program, token })
 
@@ -73,43 +93,82 @@ export function createPptLaunch(fx: LaunchEffects, options: LaunchOptions = {}):
             timer = null
             fx.alert("The presentation app did not start in time. Try again, or open the file in PowerPoint or Keynote first.")
             fx.stop()
+            fx.resetState()
+            token = ""
             setPhase("idle")
         }, bootMs)
     }
 
     function onState(data: any) {
-        // a state without a live deck is always safe to store (it only turns controls off)
-        if (!isPptLive(data)) return true
-        if (phase === "idle" || data.token !== token || data.id !== path) return false
+        // every state must belong to the current launch
+        if (!data || !token || data.token !== token) return false
+
+        const live = isPptLive(data) && data.id === path
+        if (isPptLive(data) && !live) return false
+
+        if (phase === "idle") {
+            // the app answers again after a gap: only the data returns, the lifecycle stays idle
+            return true
+        }
+
+        if (!live) {
+            // the deck ended or stopped answering
+            if (phase === "live") {
+                // never got a frame: take the slide back down and stop
+                stopTimer()
+                fx.chooseWindow(false)
+                setPhase("idle")
+                fx.clearSlide()
+                fx.stop()
+            } else if (phase === "onAir") {
+                // the slide stays like after a manual stop until the operator clears it
+                setPhase("idle")
+            }
+            return true
+        }
 
         if (phase === "booting") {
             stopTimer()
             setPhase("live")
-            fx.showSlide(path, name)
+            fx.showSlide(path, name, token)
+            targets = new Set(fx.targetOutputs())
+            ready = new Set()
             startTimer(() => {
                 if (phase !== "live") return
                 timer = null
                 fx.alert("The presentation window could not be captured. Choose the window in the preview. The output keeps its previous content.")
+                fx.chooseWindow(true)
             }, frameMs)
         }
         return true
     }
 
-    function onFrame(framePath: string) {
-        if (phase !== "live" || framePath !== path) return
-        stopTimer()
-        setPhase("onAir")
-        fx.clearBackground()
+    function onFrame(frame: PptFrame) {
+        if (phase !== "live" && phase !== "onAir") return
+        // only a real output window of this launch, for this deck
+        if (frame.token !== token || frame.path !== path || !targets.has(frame.outputId) || ready.has(frame.outputId)) return
+
+        ready.add(frame.outputId)
+        // each output clears its background once it has its own frame
+        fx.clearBackground(frame.outputId)
+
+        if (phase === "live") {
+            stopTimer()
+            fx.chooseWindow(false)
+            setPhase("onAir")
+        }
     }
 
     function cancel() {
-        if (phase === "idle") return
+        if (phase === "idle" && !token) return
         const before = phase
         stopTimer()
+        fx.chooseWindow(false)
         token = ""
         setPhase("idle")
+        fx.resetState()
         // an on-air deck keeps running like before (clear does not close the app)
-        if (before !== "onAir") fx.stop()
+        if (before === "booting" || before === "live") fx.stop()
     }
 
     return {
