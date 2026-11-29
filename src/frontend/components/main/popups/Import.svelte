@@ -7,7 +7,7 @@
     import { sendMain } from "../../../IPC/main"
     import { activePopup, alertMessage, popupData } from "../../../stores"
     import { translateText } from "../../../utils/language"
-    import { presentationExtensions } from "../../../values/extensions"
+    import { controllerExtensions } from "../../../values/extensions"
     import Icon from "../../helpers/Icon.svelte"
     import HRule from "../../input/HRule.svelte"
     import InputRow from "../../input/InputRow.svelte"
@@ -88,7 +88,7 @@
         activePopup.set(null)
     }
     function pptController() {
-        sendMain(Main.IMPORT, { channel: "powerkey", format: { name: "PowerPoint/Keynote", extensions: presentationExtensions } })
+        sendMain(Main.IMPORT, { channel: "powerkey", format: { name: "PowerPoint/Keynote", extensions: controllerExtensions } })
     }
 
     function displayTutorial(format: any) {

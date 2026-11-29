@@ -3,6 +3,7 @@ import Slideshow from "slideshow"
 import { getMainWindow, isProd } from "../.."
 import { ToMain } from "../../../types/IPC/ToMain"
 import { sendToMain } from "../../IPC/main"
+import { decodeConnectorText } from "./connectorText"
 import { OutputHelper } from "../OutputHelper"
 import { OutputValues } from "../helpers/OutputValues"
 
@@ -260,5 +261,6 @@ async function updateState() {
 // titles and notes are read by index, so they must always be arrays
 export function normalizeInfo(info: any) {
     const data = info && typeof info === "object" ? info : {}
-    return { ...data, titles: Array.isArray(data.titles) ? data.titles : [], notes: Array.isArray(data.notes) ? data.notes : [] }
+    const list = (value: unknown) => (Array.isArray(value) ? value.map((text) => decodeConnectorText(text)) : [])
+    return { ...data, titles: list(data.titles), notes: list(data.notes) }
 }

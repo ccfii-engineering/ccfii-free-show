@@ -1,4 +1,5 @@
 import { get, Writable, writable } from "svelte/store"
+import type { RemotePptState } from "../../../common/presentation/pptRemoteState"
 import type { Output } from "../../../types/Output"
 import type { Dictionary } from "../../../types/Settings"
 import type { Overlays, Shows, TrimmedShow } from "../../../types/Show"
@@ -21,6 +22,7 @@ export let passwordRequiredLayout: Writable<{ id: string; name: string } | null>
 
 export let output: Writable<Output | null> = writable(null)
 export let outputSlideCache: Writable<any> = writable({})
+export let pptState: Writable<RemotePptState | null> = writable(null)
 export let background: Writable<any> = writable({})
 export let media: Writable<{ [key: string]: string }> = writable({})
 export let stream: Writable<any> = writable({})

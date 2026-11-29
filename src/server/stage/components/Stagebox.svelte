@@ -7,11 +7,12 @@
     import { keysToID, sortByName } from "../../common/util/helpers"
     import { getStyles } from "../../common/util/style"
     import Clock from "../items/Clock.svelte"
+    import PptText from "../items/PptText.svelte"
     import SlideNotes from "../items/SlideNotes.svelte"
     import SlideProgress from "../items/SlideProgress.svelte"
     import SlideText from "../items/SlideText.svelte"
     import VideoTime from "../items/VideoTime.svelte"
-    import { activeTimers, background, output, outputSlideCache, progressData, stream, timers, variables } from "../util/stores"
+    import { activeTimers, background, output, outputSlideCache, pptState, progressData, stream, timers, variables } from "../util/stores"
     import MediaOutput from "./MediaOutput.svelte"
     import PreviewCanvas from "./PreviewCanvas.svelte"
     import Textbox from "./Textbox.svelte"
@@ -26,6 +27,9 @@
     $: currentSlide = currentOutput?.out?.slide || (slideOffset !== 0 ? $outputSlideCache[currentOutput?.id || ""] || null : null)
 
     $: currentBackground = $background
+
+    // live PowerPoint/Keynote controller deck on this output
+    $: ppt = currentSlide?.type === "ppt" && $pptState?.id === currentSlide.id ? $pptState : null
 
     // timer
     let today = new Date()
@@ -101,8 +105,7 @@
             if (textStyleKeys.includes(key)) textStyle += `${key}: ${value};`
             else if (key === "font-size" && isSlideTextWithAutosize) {
                 // Skip font-size for autosize items - let Textbox's autosize compute it
-            }
-            else itemStyle += `${key}: ${value};`
+            } else itemStyle += `${key}: ${value};`
         })
     }
 
@@ -129,19 +132,29 @@
                     <MediaOutput path={slideBackground.path} mediaStyle={slideBackground.mediaStyle} />
                 {/if}
 
-                {#if currentSlide}
+                {#if ppt}
+                    {#if slideOffset === 0}
+                        <PptText text={ppt.title} autoSize={item.auto !== false ? autoSize : fontSize} />
+                    {/if}
+                {:else if currentSlide}
                     {#key item || currentSlide}
                         <!-- autoStage={show.settings.autoStretch !== false} -->
                         <SlideText {currentSlide} {slideOffset} stageItem={item} show={stageLayout} {resolution} chords={typeof item.chords === "boolean" ? item.chords : item.chords?.enabled} autoSize={item.auto !== false} {fontSize} autoStage {textStyle} style={item.type ? item.keepStyle : false} />
                     {/key}
                 {/if}
             {:else if item.type === "slide_notes" || id.includes("notes")}
-                <SlideNotes {currentSlide} {slideOffset} autoSize={item.auto !== false ? autoSize : fontSize} />
+                {#if ppt}
+                    {#if slideOffset === 0}
+                        <PptText text={ppt.notes} autoSize={item.auto !== false ? autoSize : fontSize} />
+                    {/if}
+                {:else}
+                    <SlideNotes {currentSlide} {slideOffset} autoSize={item.auto !== false ? autoSize : fontSize} />
+                {/if}
             {:else if item.type === "text"}
                 <Textbox {item} showId={id} autoSize={item.auto === true} {fontSize} />
                 <!-- STAGE VV -->
             {:else if item.type === "slide_tracker" || id.includes("slide_tracker")}
-                <SlideProgress tracker={item.tracker || {}} autoSize={item.auto !== false ? autoSize : fontSize} />
+                <SlideProgress tracker={item.tracker || {}} {ppt} autoSize={item.auto !== false ? autoSize : fontSize} />
             {:else if item.type === "clock" || id.includes("clock")}
                 <Clock autoSize={item.auto !== false ? autoSize : fontSize} style={false} {...item.clock} />
             {:else if item.type === "timer"}

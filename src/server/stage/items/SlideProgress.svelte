@@ -1,8 +1,11 @@
 <script lang="ts">
+    import type { RemotePptState } from "../../../common/presentation/pptRemoteState"
     import { progressData } from "../util/stores"
 
     export let tracker: any
     export let autoSize: number = 0
+    // live PowerPoint controller deck: its slide number and total replace the show progress
+    export let ppt: RemotePptState | null = null
 
     let type: "number" | "bar" | "group" | "project" = "number"
     $: type = tracker.type || "number"
@@ -15,9 +18,9 @@
     let projectItems: any[] = []
     $: projectItems = progress.projectItems || []
 
-    $: currentShowSlide = progress?.currentShowSlide ?? -1
+    $: currentShowSlide = ppt ? ppt.position - 1 : (progress?.currentShowSlide ?? -1)
     $: currentProjectIndexes = progress?.currentProjectIndexes || []
-    $: slidesLength = progress.slidesLength || 0
+    $: slidesLength = ppt ? ppt.slides : progress.slidesLength || 0
 
     function getProjectItemLabel(projectItem: any, metadataKey = "name") {
         if (!projectItem) return ""
@@ -74,7 +77,6 @@
         display: flex;
         align-items: center;
         justify-content: center;
-
     }
 
     .progress.barBG {

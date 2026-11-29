@@ -1,3 +1,4 @@
+import type { RemotePptState } from "../../common/presentation/pptRemoteState"
 import type { Event } from "../Calendar"
 import type { MediaStyle, Variable } from "../Main"
 import type { Output } from "../Output"
@@ -72,6 +73,8 @@ export interface StageResponses {
     SWITCH: { id: string }
     OUT: Output
     OUT_SLIDE_CACHE: StageOutSlideCache
+    /** current PowerPoint/Keynote controller slide (position, title, notes), or null when none is running */
+    PPT_STATE: RemotePptState | null
     BACKGROUND: StageBackground
     MEDIA: { path: string; value: string }
     SHOW_DATA: { id: string; show: Show }

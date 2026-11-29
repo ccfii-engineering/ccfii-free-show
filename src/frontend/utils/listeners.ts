@@ -82,7 +82,9 @@ export function storeSubscriber() {
     presentationData.subscribe(async (data) => {
         if (await hasNewerUpdate("LISTENER_PPT_STATE", 50)) return
 
-        send(REMOTE, ["PPT_STATE"], toRemotePptState(data))
+        const state = toRemotePptState(data)
+        send(REMOTE, ["PPT_STATE"], state)
+        send(STAGE, ["PPT_STATE"], state)
     })
     outputs.subscribe(sendOutputStyleTemplate)
     styles.subscribe(sendOutputStyleTemplate)

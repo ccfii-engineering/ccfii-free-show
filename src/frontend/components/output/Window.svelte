@@ -55,6 +55,6 @@
     }
 </script>
 
-<video bind:this={videoElem} class={$$props.class} style={$$props.style}>
+<video bind:this={videoElem} autoplay muted playsinline class={$$props.class} style={$$props.style}>
     <track kind="captions" />
 </video>

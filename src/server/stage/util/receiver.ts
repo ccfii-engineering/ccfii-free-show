@@ -4,7 +4,7 @@ import type { StageResponses } from "../../../types/stage/protocol"
 import type { WebReceiverTable } from "../../../types/WebProtocol"
 import { lastAttemptedLayoutId, lastAttemptedPassword, openLayout, setError, translate } from "./helpers"
 import { markReady, send } from "./socket"
-import { _, _get, _set, _update, activeTimers, events, outputSlideCache, progressData, stream, timeFormat, timers, variables } from "./stores"
+import { _, _get, _set, _update, activeTimers, events, outputSlideCache, pptState, progressData, stream, timeFormat, timers, variables } from "./stores"
 
 export type ReceiverKey = keyof StageResponses
 export const receiver: WebReceiverTable<StageResponses> = {
@@ -68,6 +68,7 @@ export const receiver: WebReceiverTable<StageResponses> = {
         if (outputId) send("REQUEST_PROGRESS", { outputId })
     },
     OUT_SLIDE_CACHE: (data: StageResponses["OUT_SLIDE_CACHE"]) => outputSlideCache.set(data),
+    PPT_STATE: (data: StageResponses["PPT_STATE"]) => pptState.set(data || null),
     BACKGROUND: (data: StageResponses["BACKGROUND"]) => _set("background", data),
     MEDIA: (data: any) => _update("media", data.path, data.value),
 

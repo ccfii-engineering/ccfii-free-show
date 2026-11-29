@@ -4,19 +4,22 @@
     import { updateOutputs } from "../../../outputState/outputs.svelte"
     import { activeProject, outLocked, presentationData, projects, special } from "../../../stores"
     import { triggerClickOnEnterSpace } from "../../../utils/clickable"
-    import { getFileName, removeExtension } from "../../helpers/media"
+    import { getFileName } from "../../helpers/media"
     import { getAllActiveOutputIds } from "../../helpers/output"
     import T from "../../helpers/T.svelte"
     import Window from "../../output/Window.svelte"
     import Center from "../../system/Center.svelte"
+    import { findSlideshowWindows } from "./windowMatch"
 
     export let path = ""
 
     // get window
 
     let findWindowTimeout: NodeJS.Timeout | null = null
-    $: if (path) requestWindows()
-    function requestWindows() {
+    // look again when the slideshow (re)starts, the window is new then
+    $: live = $presentationData?.id === path
+    $: if (path) requestWindows(live)
+    function requestWindows(_live: boolean = false) {
         if (findWindowTimeout) clearTimeout(findWindowTimeout)
         // give time for presentation window to start
         // this is needed if the window is being opened thile the presentation mode has already been active
@@ -44,9 +47,7 @@
         let fileName = getFileName(path)
         let appName = ($special.presentationApp || "PowerPoint").split(" ")[0]
 
-        let windows = a.filter((a) => a.name.includes(appName) && a.name.includes(fileName) && !a.name.includes(fileName + " - " + appName))
-        if (!windows.length) windows = a.filter((a) => a.name.includes(removeExtension(fileName)) && a.name.includes(appName))
-        if (!windows.length) windows = a.filter((a) => a.name.toLowerCase().includes(appName.toLowerCase()) || a.name.toLowerCase().includes(removeExtension(fileName).toLowerCase()))
+        let windows = findSlideshowWindows(a || [], fileName, appName)
 
         if (windows.length === 1) {
             selectWindow(windows[0])
