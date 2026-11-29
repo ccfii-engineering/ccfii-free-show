@@ -23,7 +23,7 @@ const state = vi.hoisted(() => ({
 vi.mock("../stores", async () => {
     const { writable } = await import("svelte/store")
     const stores: Record<string, unknown> = {}
-    const names = ["actions", "actionTags", "activePage", "activeProject", "activeShow", "activeTimers", "categories", "connections", "dictionary", "folders", "language", "openedFolders", "outLocked", "overlayCategories", "overlays", "playerVideos", "projects", "remotePassword", "runningActions", "scriptures", "shows", "special", "styles", "templateCategories", "templates", "timers", "variables", "variableTags"]
+    const names = ["actions", "actionTags", "activePage", "activeProject", "activeShow", "activeTimers", "categories", "connections", "dictionary", "folders", "language", "openedFolders", "outLocked", "overlayCategories", "overlays", "playerVideos", "presentationData", "projects", "remotePassword", "runningActions", "scriptures", "shows", "special", "styles", "templateCategories", "templates", "timers", "variables", "variableTags"]
     names.forEach((name) => (stores[name] = writable({})))
     stores.showsCache = (await import("../showsCacheState/showsCache.svelte")).showsCache
     stores.connections = writable({ REMOTE: { c1: { entered: true } } })
@@ -64,7 +64,7 @@ import type { ClientMessage } from "../../types/Socket"
 import { isRemoteRequestKey, REMOTE_REQUEST_KEYS, toRemoteReplayRequest, type RemoteProtocol, type RemoteRequestKey, type RemoteResponseKey, type RemoteResponses } from "../../types/remote/protocol"
 import type { WebSendArgs } from "../../types/WebProtocol"
 import { setShowsCache } from "../showsCacheState/showsCache.svelte"
-import { activePage, activeProject, activeShow, connections, outLocked, projects, remotePassword, shows } from "../stores"
+import { activePage, activeProject, activeShow, connections, outLocked, presentationData, projects, remotePassword, shows } from "../stores"
 import { receiveREMOTE } from "./remoteTalk"
 import { sendData } from "./sendData"
 
@@ -309,6 +309,15 @@ describe("access, show and project messages", () => {
         await request("ACCESS", "secret")
         expect(get(connections).REMOTE.c1.entered).toBe(true)
         expect(replies("SHOWS")[0].data).toHaveProperty("s1")
+    })
+
+    it("ACCESS also sends the current PowerPoint state to the new connection", async () => {
+        presentationData.set({ id: "deck.pptx", stat: { position: 2, slides: 4 }, info: { titles: ["a", "b"], notes: ["x", "y"] } })
+        remotePassword.set("")
+        connections.set({ REMOTE: { c1: {} } } as never)
+        await request("ACCESS", "")
+        presentationData.set({})
+        expect(only("PPT_STATE")).toMatchObject({ id: "c1", data: { id: "deck.pptx", position: 2, slides: 4, title: "b", notes: "y" } })
     })
 
     it("ignores protected requests from a connection that has not entered", async () => {

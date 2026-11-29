@@ -5,11 +5,12 @@
     import { translate } from "../../util/helpers"
     import { GetLayout, getNextSlide, nextSlide } from "../../util/output"
     import { send } from "../../util/socket"
-    import { _set, dictionary, outLayout, outputMode, outShow, outSlide } from "../../util/stores"
+    import { _set, dictionary, outData, outLayout, outputMode, outShow, outSlide } from "../../util/stores"
     import { htmlToPlainText } from "../../../common/util/plainText"
     import Clear from "../show/Clear.svelte"
     import Slide from "../show/Slide.svelte"
     import Lyrics from "./Lyrics.svelte"
+    import PptControl from "./PptControl.svelte"
 
     let transition: any = { type: "fade", duration: 500 }
 
@@ -32,7 +33,9 @@
     }
 </script>
 
-{#if $outShow}
+{#if $outData?.slide?.type === "ppt"}
+    <PptControl />
+{:else if $outShow}
     <div class="slide-container">
         <h2 class="header">{$outShow.name || ""}</h2>
 

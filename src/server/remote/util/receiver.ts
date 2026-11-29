@@ -268,6 +268,9 @@ export const receiver: WebReceiverTable<RemoteResponses> = {
     OUTPUT_STYLE_TEMPLATE: (data) => {
         _set("outputStyleTemplate", data || null)
     },
+    PPT_STATE: (data) => {
+        _set("pptState", data || null)
+    },
     ACTIONS: (data) => {
         _set("actions", data)
     },

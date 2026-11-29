@@ -1,9 +1,10 @@
 import { get } from "svelte/store"
+import { toRemotePptState } from "../../common/presentation/pptRemoteState"
 import { OUTPUT, REMOTE, STAGE } from "../../types/Channels"
 import { midiInListen } from "../components/actions/midi"
 import { loadShows } from "../components/helpers/setShow"
 import { getShowCacheId, updateCachedShow, updateCachedShows, updateShowsList } from "../components/helpers/show"
-import { $, actions, actionTags, activeProject, activeScripture, activeShow, activeTimers, audioChannelsData, audioData, cachedShowsData, driveKeys, events, folders, groups, openedFolders, outputs, outputSlideCache, overlayCategories, overlays, projects, refreshSlideThumbnails, runningActions, scriptures, shows, showsCache, special, stageShows, styles, templateCategories, templates, timeFormat, timers, triggers, variables, variableTags, volume } from "../stores"
+import { $, actions, actionTags, activeProject, activeScripture, activeShow, activeTimers, audioChannelsData, audioData, cachedShowsData, driveKeys, events, folders, groups, openedFolders, outputs, outputSlideCache, overlayCategories, overlays, presentationData, projects, refreshSlideThumbnails, runningActions, scriptures, shows, showsCache, special, stageShows, styles, templateCategories, templates, timeFormat, timers, triggers, variables, variableTags, volume } from "../stores"
 import { hasNewerUpdate } from "./common"
 import { driveConnect } from "./drive"
 import { convertBackgrounds, getOutputStyleTemplateId } from "./remoteTalk"
@@ -78,6 +79,11 @@ export function storeSubscriber() {
 
         send(REMOTE, ["OUTPUT_STYLE_TEMPLATE"], getOutputStyleTemplateId())
     }
+    presentationData.subscribe(async (data) => {
+        if (await hasNewerUpdate("LISTENER_PPT_STATE", 50)) return
+
+        send(REMOTE, ["PPT_STATE"], toRemotePptState(data))
+    })
     outputs.subscribe(sendOutputStyleTemplate)
     styles.subscribe(sendOutputStyleTemplate)
     special.subscribe(sendOutputStyleTemplate)

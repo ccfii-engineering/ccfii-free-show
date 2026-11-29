@@ -1,4 +1,5 @@
 import { get, Writable, writable } from "svelte/store"
+import type { RemotePptState } from "../../../common/presentation/pptRemoteState"
 import type { Bible } from "../../../types/Bible"
 import type { OutData } from "../../../types/Output"
 import type { Dictionary } from "../../../types/Settings"
@@ -95,6 +96,7 @@ export let templateCategories: Writable<{ [key: string]: any }> = writable({})
 export let activeTemplateCategory: Writable<string> = writable("all")
 /** template of the first output's style: it overrides what is shown on screen */
 export let outputStyleTemplate: Writable<string | null> = writable(null)
+export let pptState: Writable<RemotePptState | null> = writable(null)
 /** what a template tap changes: the whole show, or the slides picked in the show grid */
 export let templateScope: Writable<"show" | "slides"> = writable("show")
 /** layout slide indexes picked for "Selected slides" */
@@ -163,6 +165,7 @@ export const _ = {
     templateCategories,
     activeTemplateCategory,
     outputStyleTemplate,
+    pptState,
     templateScope,
     selectedSlides,
     mediaCache,

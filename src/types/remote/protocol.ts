@@ -1,3 +1,4 @@
+import type { RemotePptState } from "../../common/presentation/pptRemoteState"
 import type { ApplyBlock, ApplyScope } from "../../common/templates/templateInUse"
 import type { Variable } from "../Main"
 import type { OutData } from "../Output"
@@ -201,6 +202,8 @@ export interface RemoteResponses extends RemoteApiResponses {
     TEMPLATE_CATEGORIES: Categories
     /** id of the template set on the first active output's style (the on-screen override), or null */
     OUTPUT_STYLE_TEMPLATE: string | null
+    /** current PowerPoint/Keynote controller slide (position, title, notes), or null when none is running */
+    PPT_STATE: RemotePptState | null
     ACTIONS: { [key: string]: Action }
     ACTION_TAGS: { [key: string]: Tag }
     VARIABLES: { [key: string]: Variable }

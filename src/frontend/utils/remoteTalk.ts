@@ -1,4 +1,5 @@
 import { get } from "svelte/store"
+import { toRemotePptState } from "../../common/presentation/pptRemoteState"
 import { uid } from "uid"
 import type { OutData } from "../../types/Output"
 import type { OutSlide, Show } from "../../types/Show"
@@ -17,7 +18,7 @@ import { _show } from "../components/helpers/shows"
 import { API_ACTIONS } from "../components/actions/api"
 import { clearAll } from "../components/output/clear"
 import { REMOTE } from "./../../types/Channels"
-import { actions, actionTags, activePage, activeProject, activeShow, activeTimers, categories, connections, dictionary, folders, language, openedFolders, outLocked, overlayCategories, overlays, playerVideos, projects, remotePassword, runningActions, scriptures, shows, showsCache, special, styles, templateCategories, templates, timers, variables, variableTags } from "./../stores"
+import { actions, actionTags, activePage, activeProject, activeShow, activeTimers, categories, connections, dictionary, folders, language, openedFolders, outLocked, overlayCategories, overlays, playerVideos, presentationData, projects, remotePassword, runningActions, scriptures, shows, showsCache, special, styles, templateCategories, templates, timers, variables, variableTags } from "./../stores"
 import { lastClickTime } from "./common"
 import { translateText } from "./language"
 import { requestMainResult, sendMain } from "../IPC/main"
@@ -408,6 +409,7 @@ export async function initializeRemote(id: string) {
     // Use sendData so the proper OUT payload is constructed (handles scripture 'temp' etc.)
     sendData(REMOTE, { id, channel: "OUT" })
     sendData(REMOTE, { id, channel: "OUT_DATA" })
+    window.api.send(REMOTE, { id, channel: "PPT_STATE", data: toRemotePptState(get(presentationData)) })
 
     // Send additional data
     send(REMOTE, ["SCRIPTURE"], get(scriptures))

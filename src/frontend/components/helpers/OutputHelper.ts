@@ -5,7 +5,7 @@ import type { ProjectShowRef, ShowRef } from "../../../types/Projects"
 import type { LayoutRef, OutSlide, Slide } from "../../../types/Show"
 import { AudioPlayer } from "../../audio/audioPlayer"
 import { sendMain } from "../../IPC/main"
-import { activeFocus, activeProject, activeShow, focusMode, outLocked, outputs, outputSlideCache, projects, showsCache, special } from "../../stores"
+import { activeFocus, activeProject, activeShow, focusMode, outLocked, outputs, outputSlideCache, presentationData, projects, showsCache, special } from "../../stores"
 import { playFolder, togglePlayingMedia } from "../../utils/shortcuts"
 import { openProjectItem } from "../show/project"
 import { clone } from "./array"
@@ -78,6 +78,13 @@ export class OutputHelper {
     }
 
     private static play(outputId: string, next: boolean, options: Options) {
+        // a running PowerPoint/Keynote session steps its own animations and slides
+        const outSlide = this.getOut(outputId).slide
+        if (!options.playNext && outSlide?.type === "ppt" && get(presentationData)?.id === outSlide.id) {
+            sendMain(Main.PRESENTATION_CONTROL, { action: next ? "next" : "previous" })
+            return
+        }
+
         const show = this.getShow(outputId, next, options)
         if (show) {
             const newSlide = this.getSubsequent(outputId, show, next)

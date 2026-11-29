@@ -1,0 +1,40 @@
+import { describe, expect, it } from "vitest"
+import { toRemotePptState } from "./pptRemoteState"
+
+const data = { id: "deck.pptx", stat: { state: "running", position: 2, slides: 3 }, info: { titles: ["One", "Two", "Three"], notes: ["n1", "n2\nsecond line", "n3"] } }
+
+describe("toRemotePptState", () => {
+    it("maps the current slide's number, title and notes", () => {
+        expect(toRemotePptState(data)).toEqual({ id: "deck.pptx", position: 2, slides: 3, title: "Two", notes: "n2\nsecond line" })
+    })
+
+    it("returns null when there is no running presentation", () => {
+        expect(toRemotePptState(null)).toBeNull()
+        expect(toRemotePptState({})).toBeNull()
+        expect(toRemotePptState({ id: "deck.pptx", stat: {}, info: {} })).toBeNull()
+        expect(toRemotePptState({ id: "deck.pptx", stat: { position: 1, slides: 0 } })).toBeNull()
+    })
+
+    it("tolerates missing titles and notes", () => {
+        expect(toRemotePptState({ id: "a", stat: { position: 1, slides: 2 } })).toEqual({ id: "a", position: 1, slides: 2, title: "", notes: "" })
+        expect(toRemotePptState({ id: "a", stat: { position: 1, slides: 2 }, info: { titles: "x", notes: null } })).toEqual({ id: "a", position: 1, slides: 2, title: "", notes: "" })
+    })
+
+    it("tolerates notes shorter than the slide count and non-string entries", () => {
+        expect(toRemotePptState({ ...data, stat: { position: 3, slides: 3 }, info: { titles: ["One"], notes: ["n1", 4] } })).toMatchObject({ title: "", notes: "" })
+    })
+
+    it("clamps an out-of-range position", () => {
+        expect(toRemotePptState({ ...data, stat: { position: 9, slides: 3 } })?.position).toBe(3)
+        expect(toRemotePptState({ ...data, stat: { position: 0, slides: 3 } })?.position).toBe(1)
+        expect(toRemotePptState({ ...data, stat: { position: "x", slides: 3 } })?.position).toBe(1)
+    })
+
+    it("keeps notes on the last slide and strips control characters", () => {
+        expect(toRemotePptState({ ...data, stat: { position: 3, slides: 3 }, info: { titles: [], notes: ["a", "b", "x\u0000y\u0007z"] } })?.notes).toBe("xyz")
+    })
+
+    it("caps very long notes", () => {
+        expect(toRemotePptState({ ...data, info: { titles: [], notes: ["", "x".repeat(50000)] } })?.notes.length).toBe(20000)
+    })
+})

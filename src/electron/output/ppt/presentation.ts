@@ -23,7 +23,20 @@ export async function startSlideshow(data: { path: string; program: string }) {
     if (closing || starting) return
     starting = true
 
-    await initPresentation(data.path, data.program.toLowerCase().replaceAll(" ", ""))
+    try {
+        await initPresentation(
+            data.path,
+            String(data.program || "PowerPoint")
+                .toLowerCase()
+                .replaceAll(" ", "")
+        )
+    } catch (err) {
+        console.error("START SLIDESHOW", err)
+        sendToMain(ToMain.ALERT, String(err))
+    } finally {
+        // never stay stuck on any exit path
+        starting = false
+    }
 
     if (alwaysOnTopDisabled.length) return
     OutputHelper.getAllOutputs().forEach((output) => {
@@ -163,8 +176,8 @@ const navigationWait = 50
 const presentationActions = {
     next: async () => {
         if (navigationTimeout) return
-        if (stat && stat.position >= stat.slides) return
 
+        // no end check: click animations on the last slide still need to advance
         await currentSlideshow!.next()
 
         navigationTimeout = setTimeout(() => {
@@ -207,22 +220,20 @@ export async function presentationControl(data: { action: string }) {
 }
 
 let stateUpdater: NodeJS.Timeout | null = null
-let stat: null | { state: string; position: number; slides: number } = null
 async function updateState() {
     if (!currentSlideshow) return
     if (stateUpdater) clearTimeout(stateUpdater)
     const state: { id: string; stat: any; info: any } = { id: openedPresentation, stat: {}, info: {} }
 
     try {
-        state.stat = await currentSlideshow?.stat()
-        stat = state.stat
+        state.stat = (await currentSlideshow?.stat()) || {}
     } catch (err) {
         if (currentSlideshow) console.info("STAT", err)
         return
     }
 
     try {
-        state.info = await currentSlideshow?.info()
+        state.info = normalizeInfo(await currentSlideshow?.info())
     } catch (err) {
         if (currentSlideshow) console.info("INFO", err)
         return
@@ -234,4 +245,10 @@ async function updateState() {
     // update state every once in a while in case presentation window is in focus
     if (stateUpdater) clearTimeout(stateUpdater)
     stateUpdater = setTimeout(updateState, 5000)
+}
+
+// titles and notes are read by index, so they must always be arrays
+export function normalizeInfo(info: any) {
+    const data = info && typeof info === "object" ? info : {}
+    return { ...data, titles: Array.isArray(data.titles) ? data.titles : [], notes: Array.isArray(data.notes) ? data.notes : [] }
 }
