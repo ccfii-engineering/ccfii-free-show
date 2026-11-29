@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-const mocks = vi.hoisted(() => ({ sendMain: vi.fn(), setOutput: vi.fn(), updateOut: vi.fn(), openProjectItem: vi.fn() }))
+const mocks = vi.hoisted(() => ({ activeIds: [] as string[], sendMain: vi.fn(), setOutput: vi.fn(), updateOut: vi.fn(), openProjectItem: vi.fn() }))
 
 vi.mock("../../audio/audioPlayer", () => ({ AudioPlayer: { getAllPlaying: vi.fn(() => []) } }))
 vi.mock("../../IPC/main", () => ({ sendMain: mocks.sendMain }))
 vi.mock("../../utils/shortcuts", () => ({ playFolder: vi.fn(), togglePlayingMedia: vi.fn() }))
 vi.mock("../../utils/language", () => ({ translateText: (key: string) => key }))
 vi.mock("../show/project", () => ({ openProjectItem: mocks.openProjectItem }))
-vi.mock("./output", () => ({ getAllActiveOutputIds: vi.fn(() => []), setOutput: mocks.setOutput }))
+vi.mock("./output", () => ({ getAllActiveOutputIds: () => mocks.activeIds, setOutput: mocks.setOutput }))
 vi.mock("./showActions", () => ({ checkActionTrigger: vi.fn(), getFewestOutputLines: vi.fn(() => 0), getItemWithMostLines: vi.fn(() => 0), playPdf: vi.fn(), updateOut: mocks.updateOut }))
 vi.mock("../actions/actions", () => ({ runActionId: vi.fn() }))
 
@@ -108,5 +108,49 @@ describe("PowerPoint controller steps through OutputHelper", () => {
         OutputHelper.advanceOutput("output", "PageUp")
 
         expect(mocks.openProjectItem).toHaveBeenCalledWith("project", 0)
+    })
+
+    describe("two active outputs", () => {
+        const blank = { id: "other", name: "Second", enabled: true, active: true, color: "", bounds: { x: 0, y: 0, width: 1, height: 1 }, screen: null, out: {} }
+        const projector = { id: "output", name: "Main", enabled: true, active: true, color: "", bounds: { x: 0, y: 0, width: 1, height: 1 }, screen: null, out: { slide: { type: "ppt", id: "deck.pptx", name: "Deck" } } }
+
+        beforeEach(() => {
+            mocks.activeIds = ["other", "output"]
+            projects.set({
+                project: {
+                    name: "Project",
+                    shows: [
+                        { id: "deck.pptx", type: "ppt" },
+                        { id: "hymn", type: "show" }
+                    ]
+                }
+            } as any)
+            activeShow.set({ id: "deck.pptx", type: "ppt", index: 0 } as any)
+            ;(OutputHelper as any).currentActiveShow = { time: 0, show: null }
+        })
+
+        it("one Next steps the deck once and leaves the project selection alone, even with a blank second output first", () => {
+            setOutputs({ other: blank, output: projector } as any)
+            OutputHelper.advanceOutputs("next")
+
+            expect(mocks.sendMain.mock.calls.filter((call) => call[0] === "PRESENTATION_CONTROL")).toEqual([["PRESENTATION_CONTROL", { action: "next" }]])
+            expect(mocks.openProjectItem).not.toHaveBeenCalled()
+        })
+
+        it("also for the keyboard path and for Previous", () => {
+            setOutputs({ other: blank, output: projector } as any)
+            OutputHelper.advanceOutputs({ key: "PageUp", altKey: false, repeat: false } as any)
+            expect(mocks.sendMain).toHaveBeenCalledWith("PRESENTATION_CONTROL", { action: "previous" })
+            expect(mocks.openProjectItem).not.toHaveBeenCalled()
+        })
+
+        it("Next with no live deck advances the project as before", () => {
+            presentationData.set({})
+            setOutputs({ other: blank, output: { ...projector, out: {} } } as any)
+            OutputHelper.advanceOutputs("next")
+
+            expect(mocks.sendMain).not.toHaveBeenCalled()
+            expect(mocks.openProjectItem).toHaveBeenCalledWith("project", 1)
+        })
     })
 })

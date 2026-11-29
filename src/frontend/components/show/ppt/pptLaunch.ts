@@ -49,6 +49,8 @@ export interface PptLaunch {
     /** clear, clear all, another show or stop: ends a launch */
     cancel(): void
     cancelUnless(path: string): void
+    /** the operator moved to another item: only a launch that is still booting is cancelled, a deck that is on air keeps running */
+    cancelBootingUnless(path: string): void
 }
 
 export function createPptLaunch(fx: LaunchEffects, options: LaunchOptions = {}): PptLaunch {
@@ -160,6 +162,9 @@ export function createPptLaunch(fx: LaunchEffects, options: LaunchOptions = {}):
         cancel,
         cancelUnless: (keep) => {
             if (path !== keep) cancel()
+        },
+        cancelBootingUnless: (keep) => {
+            if (phase === "booting" && path !== keep) cancel()
         }
     }
 }
@@ -177,6 +182,9 @@ export function isPptLaunchBooting() {
 }
 export function cancelPptLaunch() {
     active?.cancel()
+}
+export function cancelPptBootingUnless(path: string) {
+    active?.cancelBootingUnless(path)
 }
 export function cancelPptLaunchUnless(path: string) {
     active?.cancelUnless(path)

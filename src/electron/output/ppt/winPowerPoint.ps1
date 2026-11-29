@@ -158,7 +158,12 @@ function Invoke-Command-Start($path) {
 # one of PowerPoint's own states for the slide show: 1 running, 5 done (the end screen)
 function Invoke-Command-Stat($path) {
     $app = Get-App
-    if (-not $app) { return @{ state = "closed"; position = 0; slides = 0 } }
+    if (-not $app) {
+        # closed only when no PowerPoint process exists at all; a running one we cannot attach to yet is an error, so the caller's
+        # recovery window decides instead of ending the session
+        if (Get-Process -Name POWERPNT -ErrorAction SilentlyContinue) { throw "not attached" }
+        return @{ state = "closed"; position = 0; slides = 0 }
+    }
     # not attachable (a new process that cannot find our presentation yet) is an error, not "closed": the caller's recovery window decides
     $deck = Get-Deck $path
 

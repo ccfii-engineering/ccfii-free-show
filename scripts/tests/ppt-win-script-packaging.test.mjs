@@ -45,3 +45,12 @@ test("slide pictures are exported 960 px wide from our own presentation", () => 
     assert.match(text, /\$width = 960/)
     assert.match(text, /Slides\.Item\(\[int\]\$index\)\.Export/)
 })
+
+test("a replacement process that cannot attach answers closed only when no PowerPoint process exists", () => {
+    const text = fs.readFileSync(script, "utf8").replace(/#.*$/gm, "")
+    const stat = text.slice(text.indexOf("function Invoke-Command-Stat"), text.indexOf("function Invoke-Command-Info"))
+    assert.match(stat, /Get-Process -Name POWERPNT/)
+    assert.match(stat, /throw "not attached"/)
+    // the throw comes before the closed answer for the no-app case
+    assert.ok(stat.indexOf('throw "not attached"') < stat.indexOf('state = "closed"'))
+})

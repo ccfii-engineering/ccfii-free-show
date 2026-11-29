@@ -181,6 +181,24 @@ describe("pptLaunch", () => {
         expect(t.launch.phase()).toBe("onAir")
     })
 
+    it("selecting another project item does not stop a deck that is on air, but cancels one that is still booting", () => {
+        t.launch.launch("deck.pptx", "PowerPoint", "Deck")
+        t.launch.cancelBootingUnless("hymn")
+        expect(t.launch.phase()).toBe("idle")
+        expect(t.fx.stop).toHaveBeenCalledTimes(1)
+
+        t.fx.stop.mockClear()
+        t.launch.launch("deck.pptx", "PowerPoint", "Deck")
+        t.launch.onState(state("t2"))
+        t.launch.cancelBootingUnless("hymn")
+        t.launch.cancelBootingUnless("")
+        expect(t.launch.phase()).toBe("onAir")
+        expect(t.fx.stop).not.toHaveBeenCalled()
+        // replacing it on its output still stops it
+        t.launch.cancelUnless("hymn")
+        expect(t.fx.stop).toHaveBeenCalledTimes(1)
+    })
+
     it("cancels only when another deck is shown", () => {
         t.launch.launch("deck.pptx", "PowerPoint", "Deck")
         t.launch.cancelUnless("deck.pptx")

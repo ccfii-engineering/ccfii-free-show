@@ -15,19 +15,23 @@ import { checkActionTrigger, getFewestOutputLines, getItemWithMostLines, playPdf
 import { _show } from "./shows"
 import { runActionId } from "../actions/actions"
 
-type Options = { isSpace: boolean; slideLayers: boolean; playNext: boolean; repeat?: boolean }
+type Options = { isSpace: boolean; slideLayers: boolean; playNext: boolean; repeat?: boolean; holdProject?: boolean }
 
 export class OutputHelper {
     static advanceOutputs(e: KeyboardEvent | "next" | "previous" = "next") {
-        getAllActiveOutputIds().forEach((id) => {
-            if (typeof e === "string") this.advanceOutput(id, e === "next" ? "ArrowRight" : "ArrowLeft")
-            else this.advanceOutput(id, e.key, { slideLayers: !e.altKey, repeat: e.repeat })
+        const ids = getAllActiveOutputIds()
+        // when a live deck takes this step, no other output may change the project item in the same advance (a blank second
+        // output would select the next item, and a hymn would stop the deck). Outputs with their own content still advance it.
+        const holdProject = ids.some((id) => this.deckTakesStep(id))
+        ids.forEach((id) => {
+            if (typeof e === "string") this.advanceOutput(id, e === "next" ? "ArrowRight" : "ArrowLeft", { holdProject })
+            else this.advanceOutput(id, e.key, { slideLayers: !e.altKey, repeat: e.repeat, holdProject })
         })
     }
 
     // play next slide or item in project
     // continue from outputted, or play active
-    static advanceOutput(outputId: string, triggerKey: string = "", options: { slideLayers?: boolean; playNext?: boolean; repeat?: boolean } = {}) {
+    static advanceOutput(outputId: string, triggerKey: string = "", options: { slideLayers?: boolean; playNext?: boolean; repeat?: boolean; holdProject?: boolean } = {}) {
         if (get(outLocked)) return
 
         // blur to remove tab highlight from slide after clicked, and using arrows
@@ -39,7 +43,8 @@ export class OutputHelper {
             isSpace: triggerKey === " ",
             slideLayers: options.slideLayers !== false,
             playNext: options.playNext === true,
-            repeat: options.repeat === true
+            repeat: options.repeat === true,
+            holdProject: options.holdProject === true
         }
 
         if (triggerKey === "Home") return this.playFirstSlide(outputId)
@@ -81,10 +86,14 @@ export class OutputHelper {
 
     // a live PowerPoint/Keynote deck steps its own animations and slides (the only place that sends the step)
     // uses the real output slide, not a cached one from before the output was cleared
-    private static stepPpt(outputId: string, next: boolean, repeat = false) {
+    private static deckTakesStep(outputId: string) {
         const slide = get(outputs)[outputId]?.out?.slide
         const state = get(presentationData)
-        if (slide?.type !== "ppt" || !isPptLive(state) || state.id !== slide.id || get(activeShow)?.id !== slide.id) return false
+        return slide?.type === "ppt" && isPptLive(state) && state.id === slide.id && get(activeShow)?.id === slide.id
+    }
+
+    private static stepPpt(outputId: string, next: boolean, repeat = false) {
+        if (!this.deckTakesStep(outputId)) return false
 
         // a held key must not keep stepping the deck
         if (!repeat) sendMain(Main.PRESENTATION_CONTROL, { action: next ? "next" : "previous" })
@@ -150,6 +159,8 @@ export class OutputHelper {
     }
 
     private static changeProjectItem(outputId: string, item: OutSlide | ShowRef | null = null, next: boolean, options: Options) {
+        // a live deck took this step: the project item stays
+        if (options.holdProject) return
         if (!get(focusMode) && get(special).nextItemOnLastSlide === false) return
 
         const projectItems = this.getProjectItems()

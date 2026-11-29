@@ -3,7 +3,7 @@
     import { Main } from "../../../../types/IPC/Main"
     import { type ShowRef } from "../../../../types/Projects"
     import { isKeynote, KEYNOTE_UNSUPPORTED } from "../../../../common/presentation/keynote"
-    import { requestMain, sendMain } from "../../../IPC/main"
+    import { requestMain } from "../../../IPC/main"
     import { activePopup, activeShow, alertMessage, os, outLocked, outputs, presentationApps, presentationData, special } from "../../../stores"
     import { translateText } from "../../../utils/language"
     import Icon from "../../helpers/Icon.svelte"
@@ -13,7 +13,7 @@
     import Button from "../../inputs/Button.svelte"
     import Dropdown from "../../inputs/Dropdown.svelte"
     import Center from "../../system/Center.svelte"
-    import { cancelPptLaunch, cancelPptLaunchUnless } from "./pptLaunch"
+    import { cancelPptBootingUnless } from "./pptLaunch"
     import { pptLaunch, pptLaunchPhase } from "./pptLaunchInstance"
     import { findPptOutput } from "./pptOutputs"
     import ScreenCapture from "./ScreenCapture.svelte"
@@ -59,16 +59,15 @@
     $: outSlide = findPptOutput($outputs, show.id)?.slide || getOutputContent("", $outputs)
 
     onDestroy(() => {
-        if ($activeShow?.type !== "ppt") {
-            cancelPptLaunch()
-            sendMain(Main.PRESENTATION_CONTROL, { action: "stop" })
-        }
+        // a deck that is on air keeps running when another project item is selected: it stops through Clear, a replacement on its
+        // output, or its own end. Only a launch that is still booting is cancelled.
+        if ($activeShow?.type !== "ppt") cancelPptBootingUnless("")
     })
 
     // switching to another deck ends a launch that is not on air yet
     $: if (show.id) {
         retry = false
-        cancelPptLaunchUnless(show.id)
+        cancelPptBootingUnless(show.id)
     }
 
     function restartPresentation() {

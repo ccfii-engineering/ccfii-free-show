@@ -192,6 +192,18 @@ describe("WinPowerPoint", () => {
         await expect(third).rejects.toContain("could not start: spawn powershell.exe ENOENT")
     })
 
+    it("a replacement process that cannot attach answers with an error, which stays an error for the caller (not closed)", async () => {
+        const { win, processes } = setup()
+        const stat = win.stat()
+        processes[0].reply({ id: processes[0].written[0].id, ok: false, error: "not attached" })
+        await expect(stat).rejects.toBe("not attached")
+
+        // PowerPoint really gone: the script answers closed, that is a normal answer
+        const closed = win.stat()
+        processes[0].reply({ id: processes[0].written[1].id, ok: true, result: { state: "closed", position: 0, slides: 0 } })
+        expect(await closed).toMatchObject({ state: "closed" })
+    })
+
     it("accepts a one slide deck whose titles and notes arrive as scalars", async () => {
         const { win, processes } = setup()
         const info = win.info()
