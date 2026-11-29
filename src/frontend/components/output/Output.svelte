@@ -338,31 +338,41 @@
         actualCurrentLineId = undefined
         isSlideClearing = true
     }
-    // a PowerPoint window capture is shown only after its first frame, until then the previous content stays on air
-    // (also on a restart: the old capture stays until the new window has a frame)
-    $: pptScreenId = !presentationCleared && layers.includes("slide") && slide?.type === "ppt" ? slide.screen?.id || "" : ""
-    let pptShownId = ""
-    // keep the shown window while the slide briefly has no screen (restart), drop it when the slide is gone
-    $: if (presentationCleared || !layers.includes("slide") || slide?.type !== "ppt") pptShownId = ""
-    function pptFrame(id: string) {
-        if (id !== pptScreenId) return
-        pptShownId = id
-        updateSlide()
+    // A PowerPoint window capture is shown only after its first frame, until then the previous content stays on air.
+    // Captures are kept mounted by key (window id + epoch), so a restart or a new choice keeps the old capture running
+    // until the new one has a frame, and nothing reopens a stopped source.
+    $: pptVisible = !presentationCleared && layers.includes("slide") && slide?.type === "ppt"
+    $: pptKey = pptVisible && slide?.screen?.id ? `${slide.screen.id}#${slide.screen.epoch || ""}` : ""
+    let pptCaptures: { key: string; id: string; token: string }[] = []
+    let pptShownKey = ""
+    $: syncPptCaptures(pptVisible, pptKey, slide?.screen?.id || "", slide?.launchToken || "")
+    function syncPptCaptures(visible: boolean, key: string, id: string, token: string) {
+        if (!visible) {
+            pptCaptures = []
+            pptShownKey = ""
+            return
+        }
+        if (!key || pptCaptures.some((capture) => capture.key === key)) return
+        // keep the capture on screen and add the new one next to it (hidden until its frame)
+        pptCaptures = [...pptCaptures.filter((capture) => capture.key === pptShownKey), { key, id, token }]
     }
-    // tell the app this output shows the deck, once per launch (also when a restart reuses the same window)
-    let reportedLaunch = ""
-    $: reportPptFrame(pptShownId && pptShownId === pptScreenId ? slide?.launchToken || "" : "", slide?.id || "")
-    function reportPptFrame(token: string, path: string) {
-        if (!token || token === reportedLaunch) return
-        // only the real output window reports, not a mirror or preview
-        if ($currentWindow !== "output" || mirror || preview || !outputId || !path) return
-        reportedLaunch = token
-        send(OUTPUT, ["MAIN_PPT_FRAME"], { id: path, outputId, token })
+    function pptFrame(key: string) {
+        const capture = pptCaptures.find((c) => c.key === key)
+        if (!capture || key !== pptKey) return
+
+        pptShownKey = key
+        pptCaptures = [capture]
+        updateSlide()
+
+        // only a capture opened for the current launch reports, never an older one; a mirror or preview never reports
+        if (!capture.token || capture.token !== slide?.launchToken || !slide?.id) return
+        if ($currentWindow !== "output" || mirror || preview || !outputId) return
+        send(OUTPUT, ["MAIN_PPT_FRAME"], { id: slide.id, outputId, token: capture.token })
     }
     function updateSlide() {
         // update clearing variable before setting slide value (used for conditions to not show up again while clearing)
         const slideActive = !presentationCleared && layers.includes("slide")
-        if (slideActive && slide?.type === "ppt" && !pptShownId) return
+        if (slideActive && slide?.type === "ppt" && !pptShownKey) return
         isSlideClearing = !slide || !slideActive
 
         setTimeout(() => {
@@ -415,18 +425,11 @@
         <Overlay overlay={{ items: currentMetadataItems }} isClearing={isMetadataClearing || isSlideClearing} {outputId} transition={transitions.text} />
     {/if}
 
-    {#if pptShownId && pptShownId !== pptScreenId}
-        <span style="zoom: {1 / ratio};">
-            <Window id={pptShownId} class="media" style="width: 100%;height: 100%;" />
+    {#each pptCaptures as capture (capture.key)}
+        <span style="zoom: {1 / ratio};{capture.key === pptShownKey ? '' : 'visibility: hidden;'}">
+            <Window id={capture.id} class="media" style="width: 100%;height: 100%;" on:frame={() => pptFrame(capture.key)} />
         </span>
-    {/if}
-    {#if pptScreenId}
-        <span style="zoom: {1 / ratio};{pptShownId === pptScreenId ? '' : 'visibility: hidden;'}">
-            {#key pptScreenId}
-                <Window id={pptScreenId} class="media" style="width: 100%;height: 100%;" on:frame={() => pptFrame(pptScreenId)} />
-            {/key}
-        </span>
-    {/if}
+    {/each}
 
     {#if !presentationCleared && layers.includes("overlays")}
         <!-- effects -->

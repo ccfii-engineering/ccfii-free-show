@@ -182,15 +182,30 @@ async function initPresentation(path: string, program = "powerpoint") {
     }
 
     if (openedPresentation !== path) {
+        // another deck is still loaded (the macOS connector refuses OPEN then, and START would play the old deck): close it first
+        if (openedPresentation) {
+            openedPresentation = ""
+            try {
+                await currentSlideshow.close()
+            } catch (err) {
+                if (err !== "still no active presentation" && !String(err).includes("No presentation loaded") && err !== "application still not running") console.error("CLOSE", err)
+            }
+        }
+
         try {
             await currentSlideshow.open(path)
         } catch (err) {
+            // never start when the deck did not open: the active document could be another deck
             console.error("OPEN", err)
             if (err === "Something went wrong with the presentation controller") {
                 sendToMain(ToMain.ALERT, "Presentation app could not start, try opening it manually!")
             } else {
                 sendToMain(ToMain.ALERT, String(err))
             }
+
+            starting = false
+            sendClearedState()
+            return
         }
     }
 

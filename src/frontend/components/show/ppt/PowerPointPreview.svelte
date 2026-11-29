@@ -14,6 +14,7 @@
     import Center from "../../system/Center.svelte"
     import { cancelPptLaunch, cancelPptLaunchUnless } from "./pptLaunch"
     import { pptLaunch, pptLaunchPhase } from "./pptLaunchInstance"
+    import { findPptOutput } from "./pptOutputs"
     import ScreenCapture from "./ScreenCapture.svelte"
 
     export let show: ShowRef
@@ -46,7 +47,8 @@
         }
     }
 
-    $: outSlide = getOutputContent("", $outputs)
+    // the output that really shows this deck (it can be the second output only)
+    $: outSlide = findPptOutput($outputs, show.id)?.slide || getOutputContent("", $outputs)
 
     onDestroy(() => {
         if ($activeShow?.type !== "ppt") {

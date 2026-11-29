@@ -9,7 +9,8 @@ const h = vi.hoisted(() => ({
     info: { titles: ["a", "b", "c"], notes: ["x", "y", "z"] } as any,
     infoError: undefined as any,
     startGate: undefined as undefined | Promise<void>,
-    stopGate: undefined as undefined | Promise<void>
+    stopGate: undefined as undefined | Promise<void>,
+    openError: undefined as any
 }))
 
 vi.mock("slideshow", () => ({
@@ -18,7 +19,10 @@ vi.mock("slideshow", () => ({
         next = vi.fn(async () => {})
         prev = vi.fn(async () => {})
         boot = vi.fn(async () => {})
-        open = vi.fn(async () => {})
+        open = vi.fn(async () => {
+            if (h.openError) throw h.openError
+        })
+        close = vi.fn(async () => {})
         start = vi.fn(async () => {
             await h.startGate
         })
@@ -55,6 +59,7 @@ beforeEach(() => {
     h.infoError = undefined
     h.startGate = undefined
     h.stopGate = undefined
+    h.openError = undefined
     h.stat = { state: "viewing", position: 3, slides: 3 }
     h.info = { titles: ["a", "b", "c"], notes: ["x", "y", "z"] }
 })
@@ -313,6 +318,40 @@ describe("queued actions and stalled polls", () => {
         release()
         await vi.waitFor(() => expect(h.sent.mock.calls.some((c) => c[1] && c[1].id === undefined)).toBe(true))
         expect(h.instances).toHaveLength(1)
+    })
+})
+
+describe("opening decks", () => {
+    it("does not start or go live when the deck cannot be opened", async () => {
+        const { startSlideshow } = await load()
+        h.openError = "Presentation already loaded"
+        await startSlideshow({ path: "deckB.pptx", program: "PowerPoint", token: "t1" })
+
+        expect(h.instances[0].start).not.toHaveBeenCalled()
+        expect(h.sent.mock.calls.some((c) => c[0] === "ALERT")).toBe(true)
+        expect(h.sent.mock.calls.some((c) => c[1]?.id === "deckB.pptx")).toBe(false)
+        expect(h.sent.mock.calls.some((c) => c[1]?.token === "t1" && c[1]?.id === undefined)).toBe(true)
+    })
+
+    it("closes the loaded deck and opens the new one when another deck is launched", async () => {
+        const { startSlideshow } = await load()
+        await startSlideshow({ path: "deckA.pptx", program: "PowerPoint", token: "t1" })
+        await startSlideshow({ path: "deckB.pptx", program: "PowerPoint", token: "t2" })
+
+        expect(h.instances).toHaveLength(2)
+        expect(h.instances[1].close).toHaveBeenCalledTimes(1)
+        expect(h.instances[1].open).toHaveBeenCalledWith("deckB.pptx")
+        expect(h.instances[1].start).toHaveBeenCalled()
+        expect(h.sent.mock.calls.some((c) => c[1]?.token === "t2" && c[1]?.id === "deckB.pptx")).toBe(true)
+    })
+
+    it("does not close or reopen the same deck", async () => {
+        const { startSlideshow } = await load()
+        await startSlideshow({ path: "deckA.pptx", program: "PowerPoint", token: "t1" })
+        await startSlideshow({ path: "deckA.pptx", program: "PowerPoint", token: "t2" })
+
+        expect(h.instances[1].close).not.toHaveBeenCalled()
+        expect(h.instances[1].open).not.toHaveBeenCalled()
     })
 })
 

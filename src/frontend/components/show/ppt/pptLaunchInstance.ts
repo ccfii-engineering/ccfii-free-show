@@ -28,6 +28,7 @@ export const pptLaunch = createPptLaunch({
     clearSlide: () => clearSlide(),
     resetState: () => presentationData.set({}),
     chooseWindow: (on) => pptChoosing.set(on),
+    outputName: (id) => get(outputs)[id]?.name || id,
     alert: (message) => {
         alertMessage.set(message)
         activePopup.set("alert")

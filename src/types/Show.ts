@@ -619,7 +619,7 @@ export interface OutSlide {
     type?: ShowType // mostly used for PDFs
     page?: number // PDF
     pages?: number // PDF
-    screen?: { id: string; name?: string } // PPT
+    screen?: { id: string; name?: string; epoch?: string } // PPT (epoch: changes when the capture must be opened again)
     launchToken?: string // PPT: the Controller launch that put this slide on the output
 
     translations?: number // scripture translations count (for style template)

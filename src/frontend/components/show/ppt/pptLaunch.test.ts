@@ -16,6 +16,7 @@ function setup(outputs: string[] = ["A"]) {
         resetState: vi.fn(),
         chooseWindow: vi.fn(),
         alert: vi.fn(),
+        outputName: vi.fn((id: string) => "Screen " + id),
         setTimer: vi.fn((run: () => void, ms: number) => {
             timers.set(++timerId, { run, ms })
             return timerId
@@ -221,5 +222,43 @@ describe("pptLaunch", () => {
         expect(t.fx.clearBackground).not.toHaveBeenCalled()
         t.launch.onFrame(frame("A", "t2"))
         expect(t.fx.clearBackground).toHaveBeenCalledTimes(1)
+    })
+
+    it("keeps a frame timeout per output: a failed second capture is reported by name", () => {
+        t = setup(["A", "B"])
+        t.launch.launch("deck.pptx", "PowerPoint", "Deck")
+        t.launch.onState(state("t1"))
+        t.launch.onFrame(frame("A"))
+        expect(t.launch.phase()).toBe("onAir")
+
+        t.fire(5000)
+        expect(t.fx.alert).toHaveBeenCalledTimes(1)
+        expect(t.fx.alert.mock.calls[0][0]).toContain("Screen B")
+        expect(t.fx.alert.mock.calls[0][0]).not.toContain("Screen A")
+        expect(t.fx.chooseWindow).toHaveBeenLastCalledWith(true)
+        expect(t.fx.clearBackground).not.toHaveBeenCalledWith("B")
+
+        // B gets its frame late: the chooser closes
+        t.launch.onFrame(frame("B"))
+        expect(t.fx.chooseWindow).toHaveBeenLastCalledWith(false)
+        expect(t.fx.clearBackground).toHaveBeenCalledWith("B")
+    })
+
+    it("waits again for the frame after the operator picks a window", () => {
+        t.launch.launch("deck.pptx", "PowerPoint", "Deck")
+        t.launch.onState(state("t1"))
+        t.fire(5000)
+        expect(t.fx.alert).toHaveBeenCalledTimes(1)
+
+        t.launch.retryFrames()
+        expect(t.fx.chooseWindow).toHaveBeenLastCalledWith(false)
+        t.fire(5000)
+        expect(t.fx.alert).toHaveBeenCalledTimes(2)
+
+        t.launch.retryFrames()
+        t.launch.onFrame(frame("A"))
+        expect(t.launch.phase()).toBe("onAir")
+        t.fire(5000)
+        expect(t.fx.alert).toHaveBeenCalledTimes(2)
     })
 })

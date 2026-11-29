@@ -65,10 +65,10 @@ function analyze(title: string, file: string, base: string, app: string) {
     return { isDeck, isApp, isSlideshow, isEditor, isBrowser }
 }
 
-/** A window the operator picked earlier must still not be a browser or the editor window. */
+/** A window the operator picked earlier must still be this deck's window, not a browser and not the editor window. */
 export function isSavedWindowAllowed(title: string, fileName: string, appName: string) {
     const parts = analyze(title, normalizeTitle(fileName), normalizeTitle(baseName(fileName)), normalizeTitle(appName))
-    return !parts.isBrowser && !parts.isEditor
+    return parts.isDeck && !parts.isBrowser && !parts.isEditor
 }
 
 /** All windows for the chooser: likely ones first, the rest after, nothing twice. */

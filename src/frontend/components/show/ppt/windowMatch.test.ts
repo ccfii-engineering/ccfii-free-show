@@ -88,6 +88,9 @@ describe("findSlideshowWindows", () => {
     it("applies browser and editor rejections to a saved window title", () => {
         expect(isSavedWindowAllowed("PowerPoint Slide Show - deck.pptx", "deck.pptx", "PowerPoint")).toBe(true)
         expect(isSavedWindowAllowed("deck.pptx - PowerPoint", "deck.pptx", "PowerPoint")).toBe(false)
+        // another deck's window, even a slideshow, is not this deck's saved window
+        expect(isSavedWindowAllowed("other.pptx - PowerPoint", "deck.pptx", "PowerPoint")).toBe(false)
+        expect(isSavedWindowAllowed("PowerPoint Slide Show - other.pptx", "deck.pptx", "PowerPoint")).toBe(false)
         expect(isSavedWindowAllowed("PowerPoint Slide Show - deck.pptx - Google Chrome", "deck.pptx", "PowerPoint")).toBe(false)
     })
 

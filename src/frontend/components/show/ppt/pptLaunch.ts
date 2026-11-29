@@ -22,6 +22,8 @@ export interface LaunchEffects {
     /** show or hide the window chooser, even if a window was selected on its own */
     chooseWindow(on: boolean): void
     alert(message: string): void
+    /** readable name of an output for alerts */
+    outputName?(outputId: string): string
     setTimer(run: () => void, ms: number): unknown
     clearTimer(handle: unknown): void
     onPhase?(phase: LaunchPhase): void
@@ -46,6 +48,8 @@ export interface PptLaunch {
     onState(data: any): boolean
     /** an output window drew its first frame of the deck's window capture */
     onFrame(frame: PptFrame): void
+    /** the operator picked a window again: wait for the frame of every output that has none yet */
+    retryFrames(): void
     /** clear, clear all, another show or stop: ends a launch */
     cancel(): void
     cancelUnless(path: string): void
@@ -62,6 +66,9 @@ export function createPptLaunch(fx: LaunchEffects, options: LaunchOptions = {}):
     let timer: unknown = null
     let targets = new Set<string>()
     let ready = new Set<string>()
+    // one frame timeout per targeted output, so a second capture that fails is not hidden by the first one working
+    let frameTimers = new Map<string, unknown>()
+    let failed = new Set<string>()
 
     function setPhase(next: LaunchPhase) {
         phase = next
@@ -71,6 +78,25 @@ export function createPptLaunch(fx: LaunchEffects, options: LaunchOptions = {}):
         if (timer !== null) fx.clearTimer(timer)
         timer = null
     }
+    function clearFrameTimers() {
+        frameTimers.forEach((handle) => fx.clearTimer(handle))
+        frameTimers = new Map()
+        failed = new Set()
+    }
+    function waitForFrame(outputId: string) {
+        const old = frameTimers.get(outputId)
+        if (old !== undefined) fx.clearTimer(old)
+        frameTimers.set(
+            outputId,
+            fx.setTimer(() => {
+                frameTimers.delete(outputId)
+                if ((phase !== "live" && phase !== "onAir") || ready.has(outputId)) return
+                failed.add(outputId)
+                fx.alert(`The presentation window could not be captured on output "${fx.outputName?.(outputId) || outputId}". Choose the window in the preview. That output keeps its previous content.`)
+                fx.chooseWindow(true)
+            }, frameMs)
+        )
+    }
     function startTimer(run: () => void, ms: number) {
         stopTimer()
         timer = fx.setTimer(run, ms)
@@ -79,6 +105,7 @@ export function createPptLaunch(fx: LaunchEffects, options: LaunchOptions = {}):
     function launch(nextPath: string, program: string, nextName: string) {
         // a restart follows the same rules: the old output stays on air until the new deck has a frame
         stopTimer()
+        clearFrameTimers()
         fx.chooseWindow(false)
         token = fx.newToken()
         path = nextPath
@@ -116,6 +143,7 @@ export function createPptLaunch(fx: LaunchEffects, options: LaunchOptions = {}):
             if (phase === "live") {
                 // never got a frame: take the slide back down and stop
                 stopTimer()
+                clearFrameTimers()
                 fx.chooseWindow(false)
                 setPhase("idle")
                 fx.clearSlide()
@@ -133,12 +161,8 @@ export function createPptLaunch(fx: LaunchEffects, options: LaunchOptions = {}):
             fx.showSlide(path, name, token)
             targets = new Set(fx.targetOutputs())
             ready = new Set()
-            startTimer(() => {
-                if (phase !== "live") return
-                timer = null
-                fx.alert("The presentation window could not be captured. Choose the window in the preview. The output keeps its previous content.")
-                fx.chooseWindow(true)
-            }, frameMs)
+            clearFrameTimers()
+            targets.forEach(waitForFrame)
         }
         return true
     }
@@ -149,20 +173,34 @@ export function createPptLaunch(fx: LaunchEffects, options: LaunchOptions = {}):
         if (frame.token !== token || frame.path !== path || !targets.has(frame.outputId) || ready.has(frame.outputId)) return
 
         ready.add(frame.outputId)
+        const waiting = frameTimers.get(frame.outputId)
+        if (waiting !== undefined) fx.clearTimer(waiting)
+        frameTimers.delete(frame.outputId)
+        failed.delete(frame.outputId)
         // each output clears its background once it has its own frame
         fx.clearBackground(frame.outputId)
 
+        if (!failed.size) fx.chooseWindow(false)
         if (phase === "live") {
             stopTimer()
-            fx.chooseWindow(false)
             setPhase("onAir")
         }
+    }
+
+    function retryFrames() {
+        if (phase !== "live" && phase !== "onAir") return
+        failed = new Set()
+        fx.chooseWindow(false)
+        targets.forEach((outputId) => {
+            if (!ready.has(outputId)) waitForFrame(outputId)
+        })
     }
 
     function cancel() {
         if (phase === "idle" && !token) return
         const before = phase
         stopTimer()
+        clearFrameTimers()
         fx.chooseWindow(false)
         token = ""
         setPhase("idle")
@@ -177,6 +215,7 @@ export function createPptLaunch(fx: LaunchEffects, options: LaunchOptions = {}):
         launch,
         onState,
         onFrame,
+        retryFrames,
         cancel,
         cancelUnless: (keep) => {
             if (path !== keep) cancel()

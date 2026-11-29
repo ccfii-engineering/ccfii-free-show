@@ -2,14 +2,13 @@
     import { Main } from "../../../../types/IPC/Main"
     import { requestMain } from "../../../IPC/main"
     import { updateOutputs } from "../../../outputState/outputs.svelte"
-    import { activeProject, outLocked, presentationData, projects, special } from "../../../stores"
+    import { activeProject, outLocked, outputs, presentationData, projects, special } from "../../../stores"
     import { triggerClickOnEnterSpace } from "../../../utils/clickable"
     import { getFileName } from "../../helpers/media"
-    import { getAllActiveOutputIds } from "../../helpers/output"
     import T from "../../helpers/T.svelte"
     import Window from "../../output/Window.svelte"
     import Center from "../../system/Center.svelte"
-    import { pptChoosing } from "./pptLaunchInstance"
+    import { pptChoosing, pptLaunch } from "./pptLaunchInstance"
     import { findSlideshowWindows, isSavedWindowAllowed, orderForChooser } from "./windowMatch"
 
     export let path = ""
@@ -34,6 +33,7 @@
     let chosenWindow: any = null
 
     // every window and the likely ones, for the chooser
+    let pickCount = 0
     let allWindows: any[] = []
     let likelyWindows: any[] = []
 
@@ -78,7 +78,12 @@
         if (findWindowTimeout) clearTimeout(findWindowTimeout)
 
         chosenWindow = screenData
-        if (save) pptChoosing.set(false)
+        if (save) {
+            // choosing a window again, even the same one, opens the capture again and waits for its frame again
+            pickCount++
+            pptChoosing.set(false)
+            pptLaunch.retryFrames()
+        }
 
         // save chosen screen in project item
         if (save) {
@@ -94,11 +99,14 @@
         // update output with screen
         if ($outLocked) return
 
-        const outputIds = getAllActiveOutputIds()
+        // every output that shows the deck, not only the first or the active ones
+        const outputIds = Object.keys($outputs).filter((id) => $outputs[id]?.out?.slide?.type === "ppt")
         updateOutputs((a) => {
             outputIds.forEach((id) => {
-                if (a[id].out?.slide?.type !== "ppt") return
-                a[id].out.slide.screen = chosenWindow
+                const slide = a[id]?.out?.slide
+                if (slide?.type !== "ppt") return
+                // the epoch makes the output open a new capture: per launch for a window found on its own, per pick for the operator's choice
+                slide.screen = { id: chosenWindow.id, name: chosenWindow.name, epoch: save ? `pick${pickCount}-${Date.now()}` : slide.launchToken || "" }
             })
             return a
         })
@@ -120,7 +128,9 @@
     </div>
 {:else if chosenWindow}
     <!-- WIP save a snapshot of the first slide to preview? -->
-    <Window id={chosenWindow.id} class="media" style="width: 100%;height: 100%;pointer-events: none;position: absolute;" />
+    {#key pickCount}
+        <Window id={chosenWindow.id} class="media" style="width: 100%;height: 100%;pointer-events: none;position: absolute;" />
+    {/key}
 {:else if chooseWindow.length}
     <div style="display: flex;flex-direction: column;width: 100%;height: 100%;">
         <p style="padding: 0 10px;"><T id="presentation_control.choose_window" />:</p>
