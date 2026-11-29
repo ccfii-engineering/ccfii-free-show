@@ -252,6 +252,11 @@ async function updateState() {
         stat = (await show.stat()) || {}
     } catch (err) {
         if (currentSlideshow) console.info("STAT", err)
+        if (session !== generation) return
+        // the app does not answer: the deck is not live, but keep polling so the state returns when it does
+        sendToMain(ToMain.PRESENTATION_STATE, {})
+        if (stateUpdater) clearTimeout(stateUpdater)
+        stateUpdater = setTimeout(updateState, 5000)
         return
     }
     if (session !== generation) return

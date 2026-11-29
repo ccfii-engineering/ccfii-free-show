@@ -17,6 +17,20 @@ describe("findSlideshowWindows", () => {
         expect(result.choices).toEqual(windows)
     })
 
+    it("never auto-selects a browser window, even with a slideshow title", () => {
+        for (const browser of ["Google Chrome", "Chrome", "Microsoft Edge", "Firefox", "Safari", "Brave", "Opera", "Vivaldi", "Arc"]) {
+            const windows = [w(`PowerPoint Slide Show - deck.pptx - ${browser}`)]
+            expect(find(windows, "deck.pptx").match).toEqual([])
+        }
+    })
+
+    it("matches the deck name exactly", () => {
+        const windows = [w("PowerPoint Slide Show - deck.final.pptx"), w("PowerPoint Slide Show - deck2.pptx"), w("PowerPoint Slide Show - deck.pptx", "right")]
+        expect(find(windows, "deck.pptx").match).toEqual([windows[2]])
+        expect(find([windows[0]], "deck.pptx").match).toEqual([])
+        expect(find([windows[1]], "deck.pptx").match).toEqual([])
+    })
+
     it("never auto-selects another deck's slideshow", () => {
         const windows = [w("PowerPoint Slide Show - deck2.pptx"), w("PowerPoint Slide Show - other.pptx")]
         const result = find(windows, "deck.pptx")

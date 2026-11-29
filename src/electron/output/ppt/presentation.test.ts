@@ -137,6 +137,27 @@ describe("state updates", () => {
         }
     })
 
+    it("clears the state when stat() fails, keeps polling, and goes live again on recovery", async () => {
+        vi.useFakeTimers()
+        try {
+            const { startSlideshow } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint" })
+            const stat = h.instances[0].stat
+            stat.mockRejectedValue("still no active presentation")
+            h.sent.mockClear()
+
+            await vi.advanceTimersByTimeAsync(5000)
+            expect(h.sent.mock.calls.some((c) => c[1] && Object.keys(c[1]).length === 0)).toBe(true)
+            expect(states()).toEqual([])
+
+            stat.mockResolvedValue({ state: "viewing", position: 2, slides: 3 })
+            await vi.advanceTimersByTimeAsync(5000)
+            expect(states()[0]).toMatchObject({ stat: { state: "viewing", position: 2 } })
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
     it("keeps the last good titles and notes when a later info() fails", async () => {
         vi.useFakeTimers()
         try {

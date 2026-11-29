@@ -11,7 +11,7 @@
     import T from "../../helpers/T.svelte"
     import Button from "../../inputs/Button.svelte"
     import Dropdown from "../../inputs/Dropdown.svelte"
-    import { clearBackground, clearSlide } from "../../output/clear"
+    import { clearBackground } from "../../output/clear"
     import Center from "../../system/Center.svelte"
     import ScreenCapture from "./ScreenCapture.svelte"
 
@@ -31,8 +31,8 @@
         reset()
         opening = true
 
+        // the current output stays on air until the deck is live and its window has a frame
         sendMain(Main.START_SLIDESHOW, { path: show.id, program: $special.presentationApp || "PowerPoint" })
-        clearSlide()
 
         setTimeout(() => (opening ? (retry = true) : ""), 8000)
     }
@@ -58,8 +58,16 @@
         let outputId = getActiveOutputs($outputs, false, true, true)[0]
         outSlide = $outputs[outputId]?.out?.slide
 
-        clearBackground()
+        // the background is cleared with the first frame of the deck's window
+        clearBackgroundOnFrame = true
         reset()
+    }
+
+    let clearBackgroundOnFrame = false
+    function firstFrame() {
+        if (!clearBackgroundOnFrame) return
+        clearBackgroundOnFrame = false
+        clearBackground()
     }
 
     onDestroy(() => {
@@ -91,7 +99,7 @@
     </Center>
 {:else if outSlide?.id === show.id}
     <div class="fill">
-        <ScreenCapture path={show.id} />
+        <ScreenCapture path={show.id} on:frame={firstFrame} />
     </div>
 
     {#if $presentationData?.id === show.id && $presentationData?.stat?.slides}

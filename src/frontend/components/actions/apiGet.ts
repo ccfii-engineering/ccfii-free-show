@@ -1,7 +1,6 @@
 import { get } from "svelte/store"
-import { toRemotePptState } from "../../../common/presentation/pptRemoteState"
 import type { Shows } from "../../../types/Show"
-import { activePlaylist, audioPlaylists, outputs, playingAudio, playingVideos, presentationData, projects, shows, showsCache, variables, videosData, videosTime } from "../../stores"
+import { activePlaylist, audioPlaylists, outputs, playingAudio, playingVideos, projects, shows, showsCache, variables, videosData, videosTime } from "../../stores"
 import { getPlaybackSnapshot } from "../../outputState/playbackStore"
 import { isVideoLooping } from "../../utils/videoLoopState"
 import { getTextLines } from "../edit/scripts/textStyle"
@@ -37,11 +36,6 @@ export function getProject({ id }: { id: string }) {
 export function getOutput(data: API_id_optional) {
     const output = data?.id ? get(outputs)[data.id] : getFirstActiveOutput()
     return output?.out || null
-}
-
-// current PowerPoint/Keynote controller slide (position, title, notes), or null
-export function getOutputPptState() {
-    return toRemotePptState(get(presentationData))
 }
 
 export function getOutputSlideText() {
