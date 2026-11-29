@@ -32,9 +32,10 @@ export class SlideImages {
         // background exports wait for this (no step for a while), the first pictures made before the show do not
         private canExport: () => boolean = () => true,
         private retryMs = 500,
-        // after an export was cancelled (the renderer stayed busy through every retry) the pictures wait for this before the next try;
-        // stop() aborts the signal, which ends the wait and removes whatever it registered
-        private waitForIdle: (signal: AbortSignal) => Promise<void> = () => Promise.resolve()
+        // macOS only: after an export was cancelled (the renderer stayed busy through every retry) the pictures wait for this before the
+        // next try; stop() aborts the signal, which ends the wait and removes whatever it registered. Without it (Windows) a cancelled
+        // export is tried again as soon as canExport allows, exactly as in v1.16.1 (after the 3 s quiet period).
+        private waitForIdle?: (signal: AbortSignal) => Promise<void>
     ) {}
 
     // aborted by stop(): the waits of this session end with it
@@ -105,7 +106,7 @@ export class SlideImages {
                     continue
                 }
                 // no retry storm: after a cancelled export nothing more is tried until the renderer is idle
-                if (await this.exportOne(index)) await this.waitForIdle(this.session.signal)
+                if ((await this.exportOne(index)) && this.waitForIdle) await this.waitForIdle(this.session.signal)
             }
         } finally {
             this.running = false

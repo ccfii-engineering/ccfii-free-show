@@ -292,7 +292,7 @@ describe("state updates", () => {
         }
     })
 
-    for (const platform of ["win32", "darwin"]) {
+    for (const platform of ["darwin"]) {
         it(`${platform}: after a step into a fade it asks again every 150 ms and publishes the new slide as soon as the position is not 0`, async () => {
             vi.useFakeTimers()
             try {
@@ -324,7 +324,7 @@ describe("state updates", () => {
         })
     }
 
-    for (const platform of ["win32", "darwin"]) {
+    for (const platform of ["darwin"]) {
         it(`${platform}: a Next pressed late in a fade, while the re-poll waits, is held until the position is stable (not swallowed)`, async () => {
             vi.useFakeTimers()
             try {
@@ -360,6 +360,8 @@ describe("state updates", () => {
     it("stops asking after 2.5 s when the position stays 0, publishes what it has and goes back to the normal cadence", async () => {
         vi.useFakeTimers()
         try {
+            // Mac only: Windows keeps the v1.16.1 timing (see "Windows keeps the v1.16.1 timing")
+            h.platform = "darwin"
             h.stat = { state: "viewing", position: 2, slides: 4 }
             const { startSlideshow, presentationControl } = await load()
             await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
@@ -385,6 +387,8 @@ describe("state updates", () => {
     it("never starts a new stat once the 2.5 s fade budget has passed, measured by the clock", async () => {
         vi.useFakeTimers()
         try {
+            // Mac only: Windows keeps the v1.16.1 timing (see "Windows keeps the v1.16.1 timing")
+            h.platform = "darwin"
             h.stat = { state: "viewing", position: 2, slides: 4 }
             const { startSlideshow, presentationControl } = await load()
             await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
@@ -1811,5 +1815,164 @@ describe("starting flag", () => {
 
         await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
         expect(h.instances).toHaveLength(2)
+    })
+})
+
+// A Windows service PC runs exactly the v1.16.1 timing for the poll after a step and for the slide pictures. The fade re-poll and the
+// renderer-idle backoff are for the macOS connector only.
+describe("Windows keeps the v1.16.1 timing", () => {
+    const states = () => h.sent.mock.calls.filter((c) => c[1]?.id === "deck.pptx").map((c) => c[1])
+
+    it("win32: the poll after a step is one stat, recorded at once, then only the 5 s cadence (no 150 ms re-poll)", async () => {
+        vi.useFakeTimers()
+        try {
+            h.platform = "win32"
+            h.stat = { state: "viewing", position: 2, slides: 4 }
+            const { startSlideshow, presentationControl } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
+            const show = h.instances[0]
+            const calls: { at: number; position: number }[] = []
+            let step = 0
+            show.next.mockImplementation(async () => void (step = Date.now()))
+            show.stat.mockImplementation(async () => {
+                // the fade after the step lasts 1.7 s
+                const position = step && Date.now() - step < 1700 ? 0 : step ? 3 : 2
+                calls.push({ at: step ? Date.now() - step : -1, position })
+                return { state: "viewing", slides: 4, position }
+            })
+            h.sent.mockClear()
+
+            await presentationControl({ action: "next", token: "t1" })
+            await vi.advanceTimersByTimeAsync(4900)
+
+            // exactly one stat in the first 5 s: the post-step poll, at once, and it saw the fade (position 0)
+            expect(calls).toEqual([{ at: 0, position: 0 }])
+            // what it published is the transition with the previous slide, nothing newer until the next regular poll
+            expect(states()[0]).toMatchObject({ stat: { position: 2, transitioning: true } })
+            expect(states().some((state) => state.stat.transitioning === false)).toBe(false)
+
+            await vi.advanceTimersByTimeAsync(200)
+            expect(calls).toEqual([
+                { at: 0, position: 0 },
+                { at: 5000, position: 3 }
+            ])
+            expect(states().some((state) => state.stat.position === 3 && state.stat.transitioning === false)).toBe(true)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it("win32: after a fade that nobody polled, a presenter fade starts and a Next comes 3.5 s after the step: it is held and checked, not swallowed", async () => {
+        vi.useFakeTimers()
+        try {
+            h.platform = "win32"
+            h.stat = { state: "viewing", position: 2, slides: 4 }
+            const { startSlideshow, presentationControl } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
+            const show = h.instances[0]
+            const calls: { at: number; position: number }[] = []
+            let step = 0
+            show.next.mockImplementation(async () => {
+                if (!step) step = Date.now()
+            })
+            show.stat.mockImplementation(async () => {
+                // the Controller's step fades for 1.7 s, then the presenter starts another fade at 3 s (4.7 s)
+                const at = step ? Date.now() - step : -1
+                const position = !step ? 2 : at < 1700 || (at >= 3000 && at < 4700) ? 0 : 3
+                calls.push({ at, position })
+                return { state: "viewing", slides: 4, position }
+            })
+
+            await presentationControl({ action: "next", token: "t1" })
+            // the first fade has settled; no poll saw it (v1.16.1 asks once, right after the step)
+            await vi.advanceTimersByTimeAsync(3500)
+            expect(calls).toEqual([{ at: 0, position: 0 }])
+            expect(show.next).toHaveBeenCalledTimes(1)
+
+            // the operator presses Next 3.5 s after the step: the recorded position is still 0, so the press waits and asks every 150 ms
+            const second = presentationControl({ action: "next", token: "t1" })
+            await vi.advanceTimersByTimeAsync(1000)
+            expect(show.next).toHaveBeenCalledTimes(1)
+            await vi.advanceTimersByTimeAsync(400)
+            await second
+
+            expect(show.next).toHaveBeenCalledTimes(2)
+            // the checks: 3500, 3650 ... 4550 read the presenter's fade (0), 4700 reads the slide
+            const checks = calls.filter((call) => call.at >= 3500 && call.at <= 4700).slice(0, 9)
+            expect(checks.map((call) => call.at)).toEqual([3500, 3650, 3800, 3950, 4100, 4250, 4400, 4550, 4700])
+            expect(checks.map((call) => call.position)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 3])
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    describe("slide pictures", () => {
+        // a connector whose first background export waits until a step cancels it (as the Windows queue does), then exports
+        async function cancelledByNext(platform: string) {
+            h.platform = platform
+            h.pictures = true
+            h.stat = { state: "viewing", position: 1, slides: 5 }
+            const { startSlideshow, presentationControl } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+            const show = h.instances[0]
+            // the first two were exported before START
+            expect(h.exported).toEqual([1, 2])
+            const attempts: { index: number; at: number }[] = []
+            let cancel: ((reason: string) => void) | null = null
+            let origin = 0
+            show.exportSlide.mockImplementation(
+                (index: number) =>
+                    new Promise<void>((resolve, reject) => {
+                        attempts.push({ index, at: Date.now() - origin })
+                        if (attempts.length === 1) cancel = reject
+                        else resolve()
+                    })
+            )
+            show.next.mockImplementation(async () => {
+                cancel?.("export cancelled")
+                cancel = null
+            })
+
+            // the first background export starts after the 3 s quiet moment and waits
+            await vi.advanceTimersByTimeAsync(3600)
+            expect(attempts.map((attempt) => attempt.index)).toEqual([3])
+
+            // the Next cancels it
+            origin = Date.now()
+            await presentationControl({ action: "next", token: "t1" })
+            return { attempts, advance: (ms: number) => vi.advanceTimersByTimeAsync(ms) }
+        }
+
+        it("win32: a Next that cancels a queued export resumes the missing pictures after the 3 s quiet period, no renderer backoff", async () => {
+            vi.useFakeTimers()
+            try {
+                const { attempts, advance } = await cancelledByNext("win32")
+
+                await advance(2900)
+                expect(attempts).toHaveLength(1)
+                // the 500 ms checks of v1.16.1 find the quiet period over at 3.0 s
+                await advance(700)
+                expect(attempts.map((attempt) => attempt.index).slice(0, 2)).toEqual([3, 3])
+                expect(attempts[1].at).toBeGreaterThanOrEqual(3000)
+                expect(attempts[1].at).toBeLessThanOrEqual(3500)
+            } finally {
+                vi.useRealTimers()
+            }
+        })
+
+        it("darwin: the same cancel waits for the renderer to be idle (5 s) before the next try", async () => {
+            vi.useFakeTimers()
+            try {
+                const { attempts, advance } = await cancelledByNext("darwin")
+
+                await advance(4900)
+                expect(attempts).toHaveLength(1)
+                await advance(400)
+                expect(attempts.map((attempt) => attempt.index).slice(0, 2)).toEqual([3, 3])
+                expect(attempts[1].at).toBeGreaterThanOrEqual(5000)
+            } finally {
+                vi.useRealTimers()
+            }
+        })
     })
 })

@@ -120,8 +120,10 @@ function ensureSlideImages(show: Deck, slides: number) {
             },
             () => imagesAllowed && Date.now() - lastActivityAt >= 3000,
             undefined,
-            // cancellable: Stop and Clear end a wait that is still running
-            (signal) => waitForRendererIdle(signal)
+            // Windows keeps the v1.16.1 timing (service PC); this runs on Mac only.
+            // The renderer-idle backoff belongs to the macOS PDF route (the shared PDF renderer); Windows exports through COM and has no PDF
+            // scheduler, so a cancelled export is tried again after the 3 s quiet period, as in v1.16.1. Cancellable: Stop and Clear end the wait.
+            process.platform === "darwin" ? (signal) => waitForRendererIdle(signal) : undefined
         )
         slideImages = images
     }
@@ -864,7 +866,8 @@ export async function presentationControl(data: { action: string; token?: string
     }
 
     // the poll for this action belongs to the launch the action was for
-    setTimeout(() => updateState(serial, isStep))
+    // Windows keeps the v1.16.1 timing (service PC); this runs on Mac only: the re-poll inside a fade (settleAfterStep) is not asked for there
+    setTimeout(() => updateState(serial, isStep && process.platform === "darwin"))
 }
 
 let stateUpdater: NodeJS.Timeout | null = null
