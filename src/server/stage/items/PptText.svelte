@@ -1,3 +1,5 @@
+<svelte:options immutable />
+
 <script lang="ts">
     export let text: string = ""
     export let autoSize: number = 100

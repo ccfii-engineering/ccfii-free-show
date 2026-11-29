@@ -1,5 +1,4 @@
 import { get } from "svelte/store"
-import { toRemotePptState } from "../../common/presentation/pptRemoteState"
 import { OUTPUT, REMOTE, STAGE } from "../../types/Channels"
 import { midiInListen } from "../components/actions/midi"
 import { loadShows } from "../components/helpers/setShow"
@@ -8,6 +7,7 @@ import { $, actions, actionTags, activeProject, activeScripture, activeShow, act
 import { hasNewerUpdate } from "./common"
 import { driveConnect } from "./drive"
 import { convertBackgrounds, getOutputStyleTemplateId } from "./remoteTalk"
+import { sendPptStateToAuthorized } from "./pptBroadcast"
 import { send } from "./request"
 import { arrayToObject, eachConnection, filterObjectArray, sendData, timedout } from "./sendData"
 
@@ -79,12 +79,11 @@ export function storeSubscriber() {
 
         send(REMOTE, ["OUTPUT_STYLE_TEMPLATE"], getOutputStyleTemplateId())
     }
-    presentationData.subscribe(async (data) => {
+    presentationData.subscribe(async () => {
         if (await hasNewerUpdate("LISTENER_PPT_STATE", 50)) return
 
-        const state = toRemotePptState(data)
-        send(REMOTE, ["PPT_STATE"], state)
-        send(STAGE, ["PPT_STATE"], state)
+        // notes are slide content: only connections that passed the password or layout check get them
+        sendPptStateToAuthorized()
     })
     outputs.subscribe(sendOutputStyleTemplate)
     styles.subscribe(sendOutputStyleTemplate)

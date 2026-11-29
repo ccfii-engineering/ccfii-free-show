@@ -20,6 +20,8 @@ export function getPresentationApplications() {
 
 // tell the app there is no live deck, so controls and the Remote stop using old state
 function sendClearedState() {
+    generation++
+    lastInfo = emptyInfo
     if (stateUpdater) clearTimeout(stateUpdater)
     sendToMain(ToMain.PRESENTATION_STATE, {})
 }
@@ -59,6 +61,7 @@ let closing = false
 function stopSlideshow() {
     if (!currentSlideshow || closing || starting) return
     closing = true
+    generation++
     if (stateUpdater) clearTimeout(stateUpdater)
 
     currentSlideshow
@@ -99,6 +102,8 @@ function stopSlideshow() {
 let currentSlideshow: Slideshow | null = null
 let openedPresentation = ""
 async function initPresentation(path: string, program = "powerpoint") {
+    generation++
+    lastInfo = emptyInfo
     if (currentSlideshow) {
         try {
             await currentSlideshow.stop()
@@ -231,27 +236,38 @@ export async function presentationControl(data: { action: string }) {
 }
 
 let stateUpdater: NodeJS.Timeout | null = null
+// changes when a session starts or ends, so a poll that was already running cannot publish old state
+let generation = 0
+const emptyInfo = { titles: [] as string[], notes: [] as string[] }
+let lastInfo: { titles: string[]; notes: string[] } = emptyInfo
 async function updateState() {
-    if (!currentSlideshow) return
+    const show = currentSlideshow
+    if (!show) return
     if (stateUpdater) clearTimeout(stateUpdater)
-    const state: { id: string; stat: any; info: any } = { id: openedPresentation, stat: {}, info: {} }
+    const session = generation
+    const id = openedPresentation
 
+    let stat: any
     try {
-        state.stat = (await currentSlideshow?.stat()) || {}
+        stat = (await show.stat()) || {}
     } catch (err) {
         if (currentSlideshow) console.info("STAT", err)
         return
     }
+    if (session !== generation) return
+
+    // go live with the position first: titles and notes can fail (e.g. a quote in a note breaks the connector's JSON)
+    sendToMain(ToMain.PRESENTATION_STATE, { id, stat, info: lastInfo })
 
     try {
-        state.info = normalizeInfo(await currentSlideshow?.info())
+        const info = normalizeInfo(await show.info())
+        if (session !== generation) return
+        lastInfo = info
+        sendToMain(ToMain.PRESENTATION_STATE, { id, stat, info })
     } catch (err) {
         if (currentSlideshow) console.info("INFO", err)
-        return
+        if (session !== generation) return
     }
-
-    // return state
-    sendToMain(ToMain.PRESENTATION_STATE, state)
 
     // update state every once in a while in case presentation window is in focus
     if (stateUpdater) clearTimeout(stateUpdater)

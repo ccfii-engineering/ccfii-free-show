@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { dictionary, isCleared, outLayout, outShow, outSlide, outData, overlays, mediaCache } from "../../../util/stores"
+    import { dictionary, isCleared, outLayout, outShow, outSlide, outData, overlays, mediaCache, pptState } from "../../../util/stores"
     import { translate } from "../../../util/helpers"
     import { GetLayout, getNextSlide, nextSlide } from "../../../util/output"
     import { send } from "../../../util/socket"
@@ -7,6 +7,7 @@
 
     import Slide from "../../show/Slide.svelte"
     import Clear from "../../show/Clear.svelte"
+    import PptControl from "../../pages/PptControl.svelte"
     import MediaPlaybackControls from "../../show/MediaPlaybackControls.svelte"
     import Button from "../../../../common/components/Button.svelte"
     import Icon from "../../../../common/components/Icon.svelte"
@@ -63,100 +64,104 @@
 </script>
 
 <div class="right-panel">
-    <div class="top flex">
-        <div class="outSlides">
-            <div class="output-preview-wrapper">
-                {#if $isCleared.all && !activeOverlayItems.length}
-                    <div class="empty-preview"></div>
-                {:else}
-                    <div class="preview-container">
-                        <!-- Background layer (video/image thumbnail) -->
-                        {#if hasBackground && backgroundThumbnail}
-                            <div class="background-layer">
-                                <img src={backgroundThumbnail} alt="Background" draggable="false" />
-                            </div>
-                        {:else if hasBackground}
-                            <div class="background-layer background-playing">
-                                <Icon id="video" size={2} />
-                            </div>
-                        {/if}
+    {#if $outData?.slide?.type === "ppt" && $pptState}
+        <PptControl />
+    {:else}
+        <div class="top flex">
+            <div class="outSlides">
+                <div class="output-preview-wrapper">
+                    {#if $isCleared.all && !activeOverlayItems.length}
+                        <div class="empty-preview"></div>
+                    {:else}
+                        <div class="preview-container">
+                            <!-- Background layer (video/image thumbnail) -->
+                            {#if hasBackground && backgroundThumbnail}
+                                <div class="background-layer">
+                                    <img src={backgroundThumbnail} alt="Background" draggable="false" />
+                                </div>
+                            {:else if hasBackground}
+                                <div class="background-layer background-playing">
+                                    <Icon id="video" size={2} />
+                                </div>
+                            {/if}
 
-                        <!-- Base slide -->
-                        {#if !$isCleared.slide && $outShow && layout}
-                            <Slide outSlide={outNumber} {transition} preview />
-                        {:else if !hasBackground}
-                            <div class="black-background"></div>
-                        {/if}
+                            <!-- Base slide -->
+                            {#if !$isCleared.slide && $outShow && layout}
+                                <Slide outSlide={outNumber} {transition} preview />
+                            {:else if !hasBackground}
+                                <div class="black-background"></div>
+                            {/if}
 
-                        <!-- Active overlays on top -->
-                        {#if activeOverlayItems.length}
-                            <div class="overlays-layer">
-                                <Zoomed {resolution} background="transparent">
-                                    {#each activeOverlayItems as { id, overlay } (id)}
-                                        {#each overlay.items || [] as item}
-                                            <Textbox {item} />
+                            <!-- Active overlays on top -->
+                            {#if activeOverlayItems.length}
+                                <div class="overlays-layer">
+                                    <Zoomed {resolution} background="transparent">
+                                        {#each activeOverlayItems as { id, overlay } (id)}
+                                            {#each overlay.items || [] as item}
+                                                <Textbox {item} />
+                                            {/each}
                                         {/each}
-                                    {/each}
-                                </Zoomed>
-                            </div>
-                        {/if}
-                    </div>
-                {/if}
+                                    </Zoomed>
+                                </div>
+                            {/if}
+                        </div>
+                    {/if}
+                </div>
             </div>
-        </div>
 
-        <div class="buttons">
-            {#key outNumber}
-                <Clear outSlide={outNumber > -1 ? outNumber : null} tablet />
-            {/key}
+            <div class="buttons">
+                {#key outNumber}
+                    <Clear outSlide={outNumber > -1 ? outNumber : null} tablet />
+                {/key}
+            </div>
+
+            {#if $outShow && layout}
+                <div class="controls">
+                    <div class="nav-buttons">
+                        <Button on:click={() => send("API:previous_slide")} disabled={outNumber <= 0} variant="outlined" center compact>
+                            <Icon id="previous" size={1.5} />
+                        </Button>
+                        <span class="counter">{outNumber + 1}/{totalSlides}</span>
+                        <Button on:click={() => send("API:next_slide")} disabled={outNumber + 1 >= totalSlides} variant="outlined" center compact>
+                            <Icon id="next" size={1.5} />
+                        </Button>
+                    </div>
+
+                    {#if $outShow}
+                        <button class="current-show-label" type="button" on:click={openOutShow} on:keydown={handleLabelKeydown}>
+                            <span class="label-text">{outShowName}</span>
+                        </button>
+                    {:else}
+                        <div class="current-show-label disabled">
+                            <span class="label-text">{outShowName}</span>
+                        </div>
+                    {/if}
+                </div>
+            {/if}
+
+            {#if $outShow && !$isCleared.slide}
+                <section class="notes" aria-label="Slide notes">
+                    <h3>Notes</h3>
+                    <p>{notes || "No notes for this slide."}</p>
+                </section>
+            {/if}
+
+            {#if hasBackground}
+                <div class="media-wrapper">
+                    <MediaPlaybackControls />
+                </div>
+            {/if}
         </div>
 
         {#if $outShow && layout}
-            <div class="controls">
-                <div class="nav-buttons">
-                    <Button on:click={() => send("API:previous_slide")} disabled={outNumber <= 0} variant="outlined" center compact>
-                        <Icon id="previous" size={1.5} />
-                    </Button>
-                    <span class="counter">{outNumber + 1}/{totalSlides}</span>
-                    <Button on:click={() => send("API:next_slide")} disabled={outNumber + 1 >= totalSlides} variant="outlined" center compact>
-                        <Icon id="next" size={1.5} />
-                    </Button>
-                </div>
-
-                {#if $outShow}
-                    <button class="current-show-label" type="button" on:click={openOutShow} on:keydown={handleLabelKeydown}>
-                        <span class="label-text">{outShowName}</span>
-                    </button>
+            <div class="outSlides">
+                {#if $outShow && $outLayout && nextSlide(layout, outNumber) && getNextSlide($outShow, outNumber, $outLayout)}
+                    <Slide outSlide={nextSlide(layout, outNumber) || 0} {transition} preview />
                 {:else}
-                    <div class="current-show-label disabled">
-                        <span class="label-text">{outShowName}</span>
-                    </div>
+                    <div style="display: flex;align-items: center;justify-content: center;flex: 1;opacity: 0.5;padding: 20px 0;">{translate("remote.end", $dictionary)}</div>
                 {/if}
             </div>
         {/if}
-
-        {#if $outShow && !$isCleared.slide}
-            <section class="notes" aria-label="Slide notes">
-                <h3>Notes</h3>
-                <p>{notes || "No notes for this slide."}</p>
-            </section>
-        {/if}
-
-        {#if hasBackground}
-            <div class="media-wrapper">
-                <MediaPlaybackControls />
-            </div>
-        {/if}
-    </div>
-
-    {#if $outShow && layout}
-        <div class="outSlides">
-            {#if $outShow && $outLayout && nextSlide(layout, outNumber) && getNextSlide($outShow, outNumber, $outLayout)}
-                <Slide outSlide={nextSlide(layout, outNumber) || 0} {transition} preview />
-            {:else}
-                <div style="display: flex;align-items: center;justify-content: center;flex: 1;opacity: 0.5;padding: 20px 0;">{translate("remote.end", $dictionary)}</div>
-            {/if}
-        </div>
     {/if}
 </div>
 

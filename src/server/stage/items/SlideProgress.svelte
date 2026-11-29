@@ -1,5 +1,7 @@
+<svelte:options immutable />
+
 <script lang="ts">
-    import type { RemotePptState } from "../../../common/presentation/pptRemoteState"
+    import { type RemotePptState } from "../../../common/presentation/pptRemoteState"
     import { progressData } from "../util/stores"
 
     export let tracker: any
@@ -9,6 +11,8 @@
 
     let type: "number" | "bar" | "group" | "project" = "number"
     $: type = tracker.type || "number"
+    // only the number item follows the deck; bar, group and project trackers stay show based
+    $: usePpt = type === "number"
     $: projectMetadata = tracker.projectMetadata || "name"
     $: accent = tracker.accent
 
@@ -18,9 +22,9 @@
     let projectItems: any[] = []
     $: projectItems = progress.projectItems || []
 
-    $: currentShowSlide = ppt ? ppt.position - 1 : (progress?.currentShowSlide ?? -1)
+    $: currentShowSlide = usePpt && ppt ? ppt.position - 1 : (progress?.currentShowSlide ?? -1)
     $: currentProjectIndexes = progress?.currentProjectIndexes || []
-    $: slidesLength = ppt ? ppt.slides : progress.slidesLength || 0
+    $: slidesLength = usePpt && ppt ? ppt.slides : progress.slidesLength || 0
 
     function getProjectItemLabel(projectItem: any, metadataKey = "name") {
         if (!projectItem) return ""

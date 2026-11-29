@@ -15,9 +15,15 @@ function toText(value: unknown) {
     return value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").slice(0, MAX_TEXT)
 }
 
+// the slideshow package reports "viewing" while a slideshow runs; "editing", "started" and "closed" mean it is not live
+export function isPptLive(data: any): boolean {
+    const state = data?.stat?.state
+    return typeof data?.id === "string" && !!data.id && (state === "viewing" || state === "playing")
+}
+
 /** Reduce the PowerPoint presentation state to what the Remote shows for the current slide. */
 export function toRemotePptState(data: any): RemotePptState | null {
-    if (!data || typeof data.id !== "string" || !data.id) return null
+    if (!isPptLive(data)) return null
 
     const slides = Number(data.stat?.slides)
     if (!Number.isFinite(slides) || slides < 1) return null

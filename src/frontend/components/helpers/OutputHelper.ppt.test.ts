@@ -12,7 +12,7 @@ vi.mock("./showActions", () => ({ checkActionTrigger: vi.fn(), getFewestOutputLi
 vi.mock("../actions/actions", () => ({ runActionId: vi.fn() }))
 
 import { setOutputs } from "../../outputState/outputs.svelte"
-import { activeFocus, activeProject, activeShow, focusMode, outLocked, presentationData, projects } from "../../stores"
+import { activeFocus, activeProject, activeShow, focusMode, outLocked, outputSlideCache, presentationData, projects } from "../../stores"
 import { OutputHelper } from "./OutputHelper"
 
 describe("PowerPoint controller steps through OutputHelper", () => {
@@ -25,7 +25,7 @@ describe("PowerPoint controller steps through OutputHelper", () => {
         activeFocus.set(null as any)
         focusMode.set(false)
         outLocked.set(false)
-        presentationData.set({ id: "deck.pptx", stat: { position: 1, slides: 3 }, info: {} })
+        presentationData.set({ id: "deck.pptx", stat: { state: "viewing", position: 1, slides: 3 }, info: {} })
         activeShow.set({ id: "deck.pptx", type: "ppt" } as any)
     })
 
@@ -43,6 +43,36 @@ describe("PowerPoint controller steps through OutputHelper", () => {
     it("does not take over when another item is active", () => {
         activeShow.set({ id: "song", type: "show" } as any)
         OutputHelper.advanceOutput("output", "ArrowRight")
+        expect(mocks.sendMain).not.toHaveBeenCalled()
+    })
+
+    it("does not take over when the slideshow is only being edited", () => {
+        presentationData.set({ id: "deck.pptx", stat: { state: "editing", position: 1, slides: 3 }, info: {} })
+        OutputHelper.advanceOutput("output", " ")
+        expect(mocks.sendMain).not.toHaveBeenCalled()
+    })
+
+    it("does not step a deck from a cached slide after the output was cleared", () => {
+        setOutputs({ output: { id: "output", name: "Main", enabled: true, active: true, color: "", bounds: { x: 0, y: 0, width: 1, height: 1 }, screen: null, out: {} } } as any)
+        outputSlideCache.set({ output: { type: "ppt", id: "deck.pptx", name: "Deck" } } as any)
+        OutputHelper.advanceOutput("output", " ")
+        outputSlideCache.set({})
+        expect(mocks.sendMain).not.toHaveBeenCalled()
+    })
+
+    it("steps once for a held key (repeat events are ignored)", () => {
+        OutputHelper.advanceOutput("output", " ")
+        OutputHelper.advanceOutput("output", " ", { repeat: true })
+        OutputHelper.advanceOutput("output", " ", { repeat: true })
+        expect(mocks.sendMain).toHaveBeenCalledTimes(1)
+    })
+
+    it("never steps from the legacy item path unless the guard allows it", () => {
+        ;(OutputHelper as any).playItem("output", { id: "deck.pptx", type: "ppt" }, true, { isSpace: false, slideLayers: true, playNext: false })
+        expect(mocks.sendMain).not.toHaveBeenCalledWith("PRESENTATION_CONTROL", { action: "previous" })
+        activeShow.set({ id: "song", type: "show" } as any)
+        mocks.sendMain.mockClear()
+        ;(OutputHelper as any).playItem("output", { id: "deck.pptx", type: "ppt" }, true, { isSpace: false, slideLayers: true, playNext: false })
         expect(mocks.sendMain).not.toHaveBeenCalled()
     })
 })

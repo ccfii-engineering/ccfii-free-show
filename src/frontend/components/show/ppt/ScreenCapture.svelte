@@ -19,13 +19,13 @@
     // look again when the slideshow (re)starts, the window is new then
     $: live = $presentationData?.id === path
     $: if (path) requestWindows(live)
-    function requestWindows(_live: boolean = false) {
+    function requestWindows(isLive: boolean) {
         if (findWindowTimeout) clearTimeout(findWindowTimeout)
         // give time for presentation window to start
         // this is needed if the window is being opened thile the presentation mode has already been active
         findWindowTimeout = setTimeout(
             () => requestMain(Main.GET_WINDOWS, undefined, receiveWindows),
-            $presentationData?.id === path ? 1800 : 0 // 800 should be enough if the window is opened, but it might be closed
+            isLive ? 1800 : 0 // 800 should be enough if the window is opened, but it might be closed
         )
     }
 
@@ -47,14 +47,15 @@
         let fileName = getFileName(path)
         let appName = ($special.presentationApp || "PowerPoint").split(" ")[0]
 
-        let windows = findSlideshowWindows(a || [], fileName, appName)
+        const { match, choices } = findSlideshowWindows(a || [], fileName, appName)
 
-        if (windows.length === 1) {
-            selectWindow(windows[0])
-        } else if (windows.length > 1) {
-            chooseWindow = windows
+        if (match.length === 1) {
+            selectWindow(match[0])
+        } else if (match.length > 1) {
+            chooseWindow = match
         } else {
-            chooseWindow = windows
+            // nothing safe to pick on its own: offer the possible windows and keep looking
+            chooseWindow = choices
 
             if (findWindowTimeout) clearTimeout(findWindowTimeout)
             if (!chosenWindow) {

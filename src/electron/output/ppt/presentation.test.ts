@@ -5,8 +5,9 @@ const h = vi.hoisted(() => ({
     construct: undefined as undefined | (() => void),
     focus: vi.fn(),
     sent: vi.fn(),
-    stat: { state: "running", position: 3, slides: 3 } as any,
-    info: { titles: ["a", "b", "c"], notes: ["x", "y", "z"] } as any
+    stat: { state: "viewing", position: 3, slides: 3 } as any,
+    info: { titles: ["a", "b", "c"], notes: ["x", "y", "z"] } as any,
+    infoError: undefined as any
 }))
 
 vi.mock("slideshow", () => ({
@@ -20,7 +21,10 @@ vi.mock("slideshow", () => ({
         stop = vi.fn(async () => {})
         end = vi.fn()
         stat = vi.fn(async () => h.stat)
-        info = vi.fn(async () => h.info)
+        info = vi.fn(async () => {
+            if (h.infoError) throw h.infoError
+            return h.info
+        })
         constructor() {
             h.construct?.()
             h.instances.push(this)
@@ -42,7 +46,8 @@ beforeEach(() => {
     h.construct = undefined
     h.focus.mockReset()
     h.sent.mockReset()
-    h.stat = { state: "running", position: 3, slides: 3 }
+    h.infoError = undefined
+    h.stat = { state: "viewing", position: 3, slides: 3 }
     h.info = { titles: ["a", "b", "c"], notes: ["x", "y", "z"] }
 })
 
@@ -109,6 +114,65 @@ describe("presentation control", () => {
 
         const call = h.sent.mock.calls.find((c) => c[1]?.id === "deck.pptx")
         expect(call?.[1].info).toEqual({ titles: [], notes: [] })
+    })
+})
+
+describe("state updates", () => {
+    const states = () => h.sent.mock.calls.filter((c) => c[1]?.id === "deck.pptx").map((c) => c[1])
+
+    it("goes live and keeps polling when info() fails on broken connector JSON", async () => {
+        vi.useFakeTimers()
+        try {
+            h.infoError = "Invalid response type from connector: SyntaxError: Unexpected token"
+            const { startSlideshow } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint" })
+
+            expect(states()).toHaveLength(1)
+            expect(states()[0]).toMatchObject({ stat: { position: 3, slides: 3 }, info: { titles: [], notes: [] } })
+
+            await vi.advanceTimersByTimeAsync(5000)
+            expect(h.instances[0].stat).toHaveBeenCalledTimes(2)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it("keeps the last good titles and notes when a later info() fails", async () => {
+        vi.useFakeTimers()
+        try {
+            const { startSlideshow } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint" })
+            h.infoError = "Invalid response type from connector"
+            h.sent.mockClear()
+
+            await vi.advanceTimersByTimeAsync(5000)
+
+            expect(states()[0]).toMatchObject({ info: { titles: ["a", "b", "c"], notes: ["x", "y", "z"] } })
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it("drops a poll that was still running when the slideshow stopped", async () => {
+        vi.useFakeTimers()
+        try {
+            const { startSlideshow, presentationControl } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint" })
+            let release: (value: any) => void = () => {}
+            h.instances[0].stat.mockImplementation(() => new Promise((resolve) => (release = resolve)))
+            await vi.advanceTimersByTimeAsync(5000)
+            h.sent.mockClear()
+
+            await presentationControl({ action: "stop" })
+            await vi.advanceTimersByTimeAsync(10)
+            release({ state: "viewing", position: 1, slides: 3 })
+            await vi.advanceTimersByTimeAsync(10)
+
+            expect(states()).toEqual([])
+            expect(h.sent.mock.calls.some((c) => c[1] && Object.keys(c[1]).length === 0)).toBe(true)
+        } finally {
+            vi.useRealTimers()
+        }
     })
 })
 

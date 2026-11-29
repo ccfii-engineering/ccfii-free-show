@@ -3,6 +3,7 @@ import { Main } from "../../../types/IPC/Main"
 import type { OutData } from "../../../types/Output"
 import type { ProjectShowRef, ShowRef } from "../../../types/Projects"
 import type { LayoutRef, OutSlide, Slide } from "../../../types/Show"
+import { isPptLive } from "../../../common/presentation/pptRemoteState"
 import { AudioPlayer } from "../../audio/audioPlayer"
 import { sendMain } from "../../IPC/main"
 import { activeFocus, activeProject, activeShow, focusMode, outLocked, outputs, outputSlideCache, presentationData, projects, showsCache, special } from "../../stores"
@@ -14,19 +15,19 @@ import { checkActionTrigger, getFewestOutputLines, getItemWithMostLines, playPdf
 import { _show } from "./shows"
 import { runActionId } from "../actions/actions"
 
-type Options = { isSpace: boolean; slideLayers: boolean; playNext: boolean }
+type Options = { isSpace: boolean; slideLayers: boolean; playNext: boolean; repeat?: boolean }
 
 export class OutputHelper {
     static advanceOutputs(e: KeyboardEvent | "next" | "previous" = "next") {
         getAllActiveOutputIds().forEach((id) => {
             if (typeof e === "string") this.advanceOutput(id, e === "next" ? "ArrowRight" : "ArrowLeft")
-            else this.advanceOutput(id, e.key, { slideLayers: !e.altKey })
+            else this.advanceOutput(id, e.key, { slideLayers: !e.altKey, repeat: e.repeat })
         })
     }
 
     // play next slide or item in project
     // continue from outputted, or play active
-    static advanceOutput(outputId: string, triggerKey: string = "", options: { slideLayers?: boolean; playNext?: boolean } = {}) {
+    static advanceOutput(outputId: string, triggerKey: string = "", options: { slideLayers?: boolean; playNext?: boolean; repeat?: boolean } = {}) {
         if (get(outLocked)) return
 
         // blur to remove tab highlight from slide after clicked, and using arrows
@@ -37,7 +38,8 @@ export class OutputHelper {
         let opts: Options = {
             isSpace: triggerKey === " ",
             slideLayers: options.slideLayers !== false,
-            playNext: options.playNext === true
+            playNext: options.playNext === true,
+            repeat: options.repeat === true
         }
 
         if (triggerKey === "Home") return this.playFirstSlide(outputId)
@@ -77,13 +79,20 @@ export class OutputHelper {
         this.play(outputId, true, options)
     }
 
+    // a live PowerPoint/Keynote deck steps its own animations and slides (the only place that sends the step)
+    // uses the real output slide, not a cached one from before the output was cleared
+    private static stepPpt(outputId: string, next: boolean, repeat = false) {
+        const slide = get(outputs)[outputId]?.out?.slide
+        const state = get(presentationData)
+        if (slide?.type !== "ppt" || !isPptLive(state) || state.id !== slide.id || get(activeShow)?.id !== slide.id) return false
+
+        // a held key must not keep stepping the deck
+        if (!repeat) sendMain(Main.PRESENTATION_CONTROL, { action: next ? "next" : "previous" })
+        return true
+    }
+
     private static play(outputId: string, next: boolean, options: Options) {
-        // a running PowerPoint/Keynote session steps its own animations and slides
-        const outSlide = this.getOut(outputId).slide
-        if (!options.playNext && outSlide?.type === "ppt" && get(presentationData)?.id === outSlide.id && get(activeShow)?.id === outSlide.id) {
-            sendMain(Main.PRESENTATION_CONTROL, { action: next ? "next" : "previous" })
-            return
-        }
+        if (!options.playNext && this.stepPpt(outputId, next, options.repeat)) return
 
         const show = this.getShow(outputId, next, options)
         if (show) {
@@ -590,7 +599,7 @@ export class OutputHelper {
 
         // PPT (deprecated)
         if (item.type === "ppt") {
-            sendMain(Main.PRESENTATION_CONTROL, { action: next ? "next" : "previous" }) // e?.key === "PageDown" ? "last" :
+            this.stepPpt(outputId, next, options.repeat)
             return
         }
     }

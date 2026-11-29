@@ -6,7 +6,7 @@
     $: state = $pptState && $pptState.id === slide?.id ? $pptState : null
 
     // do not queue a click while offline
-    function go(action: "API:previous_slide" | "API:next_slide") {
+    function go(action: "API:previous_slide" | "API:next_slide" | "API:clear_all") {
         if ($isConnected) send(action)
     }
 </script>
@@ -26,6 +26,8 @@
             <p class="muted">No notes for this slide.</p>
         {/if}
     </section>
+
+    <button type="button" class="clear" disabled={!$isConnected} on:click={() => go("API:clear_all")}>Clear</button>
 
     <div class="nav">
         <button type="button" class="prev" disabled={!$isConnected} on:click={() => go("API:previous_slide")}>Previous</button>
@@ -106,6 +108,17 @@
         background: var(--operator-amber, var(--secondary));
         color: var(--operator-on-amber, #211506);
     }
+    .clear {
+        min-height: 48px;
+        border: none;
+        border-radius: 8px;
+        font-size: 1rem;
+        font-weight: 700;
+        cursor: pointer;
+        background: var(--operator-crimson, #810e0e);
+        color: var(--operator-text, var(--text));
+    }
+    .clear:disabled,
     .nav button:disabled {
         opacity: 0.45;
         cursor: not-allowed;

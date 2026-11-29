@@ -13,7 +13,7 @@ import { updateShowsCache } from "../../showsCacheState/showsCache.svelte"
 import { activeDrawerTab, activeEdit, activePage, activePopup, activeProject, activeShow, alertMessage, audioFolders, audioPlaylists, audioStreams, drawerTabsData, editingProjectTemplate, media, mediaFolders, overlays, playerVideos, projects, projectTemplates, scriptureSettings, shows, showsCache, templates, timers } from "../../stores"
 import { newToast } from "../../utils/common"
 import { getAccess } from "../../utils/profile"
-import { audioExtensions, imageExtensions, mediaExtensions, presentationExtensions, videoExtensions } from "../../values/extensions"
+import { audioExtensions, imageExtensions, mediaExtensions, controllerExtensions, getPresentationDropKind, videoExtensions } from "../../values/extensions"
 import { actionData } from "../actions/actionData"
 import { addSlideAction, getActionTriggerId } from "../actions/actions"
 import { getActiveScripturesContent, getReferenceText, getScriptureShow, getScriptureSlidesNew } from "../drawer/bible/scripture"
@@ -176,6 +176,9 @@ export const dropActions = {
                     if (typeof path === "string" && path.startsWith("http")) {
                         downloadOnlineMedia(path)
                     }
+
+                    // controller-only formats (not .pptx) become a Controller show, like the Import option
+                    if (getPresentationDropKind(extension) === "controller") return { name: removeExtension(a.name || getFileName(path)), id: path, type: "ppt" }
 
                     const type: string = getMediaType(extension)
 
@@ -550,7 +553,7 @@ export function addDrawerFolder(file: any, type: "media" | "audio") {
 }
 
 // "show", "project"
-const projectExtra = ["pdf", ...presentationExtensions]
+const projectExtra = ["pdf", ...controllerExtensions]
 const fileDropExtensions = [...imageExtensions, ...videoExtensions, ...audioExtensions]
 
 const files = {

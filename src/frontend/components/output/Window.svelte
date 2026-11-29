@@ -45,6 +45,10 @@
     }
 
     let dispatch = createEventDispatcher()
+    // fires when the first video frame can be drawn
+    function frame() {
+        dispatch("frame", true)
+    }
     function loaded() {
         // WIP not working!!!
         console.log("window loaded")
@@ -55,6 +59,6 @@
     }
 </script>
 
-<video bind:this={videoElem} autoplay muted playsinline class={$$props.class} style={$$props.style}>
+<video bind:this={videoElem} autoplay muted playsinline on:loadeddata={frame} class={$$props.class} style={$$props.style}>
     <track kind="captions" />
 </video>

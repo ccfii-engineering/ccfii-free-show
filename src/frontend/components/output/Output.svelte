@@ -336,9 +336,18 @@
         actualCurrentLineId = undefined
         isSlideClearing = true
     }
+    // a PowerPoint window capture is shown only after its first frame, until then the previous content stays
+    $: pptScreenId = !presentationCleared && layers.includes("slide") && slide?.type === "ppt" ? slide.screen?.id || "" : ""
+    let pptReadyId = ""
+    $: if (!pptScreenId) pptReadyId = ""
+    function pptFrame() {
+        pptReadyId = pptScreenId
+        updateSlide()
+    }
     function updateSlide() {
         // update clearing variable before setting slide value (used for conditions to not show up again while clearing)
         const slideActive = !presentationCleared && layers.includes("slide")
+        if (slideActive && slide?.type === "ppt" && (!pptScreenId || pptReadyId !== pptScreenId)) return
         isSlideClearing = !slide || !slideActive
 
         setTimeout(() => {
@@ -382,17 +391,21 @@
         <span style="zoom: {1 / ratio};">
             <PdfOutput slide={actualSlide} {currentStyle} transition={transitions.media} />
         </span>
-    {:else if actualSlide?.type === "ppt" && layers.includes("slide")}
-        <span style="zoom: {1 / ratio};">
-            {#if actualSlide?.screen?.id}
-                <Window id={actualSlide?.screen?.id} class="media" style="width: 100%;height: 100%;" />
-            {/if}
-        </span>
+    {:else if actualSlide?.type === "ppt"}
+        <!-- shown by the window capture below -->
     {:else if actualSlide && actualSlide?.type !== "pdf"}
         <SlideContent {outputId} outSlide={actualSlide} isClearing={isSlideClearing} slideData={actualSlideData} currentSlide={actualCurrentSlide} {currentStyle} {animationData} currentLineId={actualCurrentLineId} {lines} {ratio} {mirror} {preview} transition={transitions.text} transitionEnabled={!mirror || preview} {styleIdOverride} />
 
         <!-- metadata -->
         <Overlay overlay={{ items: currentMetadataItems }} isClearing={isMetadataClearing || isSlideClearing} {outputId} transition={transitions.text} />
+    {/if}
+
+    {#if pptScreenId}
+        <span style="zoom: {1 / ratio};{pptReadyId === pptScreenId ? '' : 'visibility: hidden;'}">
+            {#key pptScreenId}
+                <Window id={pptScreenId} class="media" style="width: 100%;height: 100%;" on:frame={pptFrame} />
+            {/key}
+        </span>
     {/if}
 
     {#if !presentationCleared && layers.includes("overlays")}

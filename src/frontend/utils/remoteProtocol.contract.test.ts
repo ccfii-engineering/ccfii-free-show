@@ -312,7 +312,7 @@ describe("access, show and project messages", () => {
     })
 
     it("ACCESS also sends the current PowerPoint state to the new connection", async () => {
-        presentationData.set({ id: "deck.pptx", stat: { position: 2, slides: 4 }, info: { titles: ["a", "b"], notes: ["x", "y"] } })
+        presentationData.set({ id: "deck.pptx", stat: { state: "viewing", position: 2, slides: 4 }, info: { titles: ["a", "b"], notes: ["x", "y"] } })
         remotePassword.set("")
         connections.set({ REMOTE: { c1: {} } } as never)
         await request("ACCESS", "")

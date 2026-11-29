@@ -2,41 +2,57 @@ import { describe, expect, it } from "vitest"
 import { findSlideshowWindows } from "./windowMatch"
 
 const w = (name: string, id = name) => ({ id, name })
+const find = (windows: { id: string; name: string }[], file: string) => findSlideshowWindows(windows, file, "PowerPoint")
 
 describe("findSlideshowWindows", () => {
-    it("finds the slideshow window and skips the editor window", () => {
+    it("auto-selects the slideshow window and not the editor window", () => {
         const windows = [w("deck.pptx - PowerPoint"), w("PowerPoint Slide Show - deck.pptx"), w("Notes")]
-        expect(findSlideshowWindows(windows, "deck.pptx", "PowerPoint")).toEqual([windows[1]])
+        expect(find(windows, "deck.pptx").match).toEqual([windows[1]])
+    })
+
+    it("never auto-selects a browser window that names the deck", () => {
+        const windows = [w("Document viewer: deck.pptx - Chrome"), w("deck.pptx - PowerPoint")]
+        const result = find(windows, "deck.pptx")
+        expect(result.match).toEqual([])
+        expect(result.choices).toEqual(windows)
+    })
+
+    it("never auto-selects another deck's slideshow", () => {
+        const windows = [w("PowerPoint Slide Show - deck2.pptx"), w("PowerPoint Slide Show - other.pptx")]
+        const result = find(windows, "deck.pptx")
+        expect(result.match).toEqual([])
     })
 
     it("handles spaces, dots and non-English characters in the file name", () => {
         const windows = [w("Sermon v1.2 Fiesta ñ - PowerPoint"), w("PowerPoint Slide Show - Sermon v1.2 Fiesta ñ.pptx")]
-        expect(findSlideshowWindows(windows, "Sermon v1.2 Fiesta ñ.pptx", "PowerPoint")).toEqual([windows[1]])
+        expect(find(windows, "Sermon v1.2 Fiesta ñ.pptx").match).toEqual([windows[1]])
         const jp = [w("PowerPoint スライド ショー - 礼拝.pptx"), w("礼拝.pptx - PowerPoint")]
-        expect(findSlideshowWindows(jp, "礼拝.pptx", "PowerPoint")).toEqual([jp[0]])
+        expect(find(jp, "礼拝.pptx").match).toEqual([jp[0]])
     })
 
     it("matches decomposed and composed accents the same way", () => {
         const windows = [w("PowerPoint-Bildschirmpräsentation - Für Alle.pptx")]
-        expect(findSlideshowWindows(windows, "Für Alle.pptx", "PowerPoint")).toEqual(windows)
+        expect(find(windows, "Für Alle.pptx").match).toEqual(windows)
     })
 
-    it("finds a localized title that does not contain the app name", () => {
+    it("finds a localized slideshow title that does not contain the app name", () => {
         const windows = [w("Diaporama - deck.pptx"), w("deck.pptx - PowerPoint")]
-        expect(findSlideshowWindows(windows, "deck.pptx", "PowerPoint")).toEqual([windows[0]])
+        expect(find(windows, "deck.pptx").match).toEqual([windows[0]])
     })
 
     it("returns every candidate when several slideshow windows match", () => {
         const windows = [w("PowerPoint Slide Show - deck.pptx", "1"), w("PowerPoint Slide Show - deck.pptx", "2")]
-        expect(findSlideshowWindows(windows, "deck.pptx", "PowerPoint")).toHaveLength(2)
+        expect(find(windows, "deck.pptx").match).toHaveLength(2)
     })
 
-    it("falls back to the editor window when no slideshow window exists yet", () => {
+    it("only offers the editor window while no slideshow window exists yet", () => {
         const windows = [w("deck.pptx - PowerPoint")]
-        expect(findSlideshowWindows(windows, "deck.pptx", "PowerPoint")).toEqual(windows)
+        const result = find(windows, "deck.pptx")
+        expect(result.match).toEqual([])
+        expect(result.choices).toEqual(windows)
     })
 
     it("returns nothing when nothing matches", () => {
-        expect(findSlideshowWindows([w("Browser")], "deck.pptx", "PowerPoint")).toEqual([])
+        expect(find([w("Browser")], "deck.pptx")).toEqual({ match: [], choices: [] })
     })
 })

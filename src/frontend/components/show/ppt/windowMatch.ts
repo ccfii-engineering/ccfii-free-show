@@ -18,32 +18,45 @@ function baseName(fileName: string) {
     return dot > 0 ? fileName.slice(0, dot) : fileName
 }
 
+// "Slide Show" in the languages PowerPoint is commonly used in (the part before the file name is localized)
+const slideshowTitle = /(slide ?show|diaporama|diashow|bildschirmpr\w*sentation|presentación|presentaci[oó]n en pantalla|presentazione|apresentação|vertoning|スライド ?ショー|幻灯片放映|슬라이드 ?쇼)/
+
+// the deck name must stand alone, so "deck.pptx" does not match "deck2.pptx"
+function mentions(name: string, token: string) {
+    if (!token) return false
+    let index = name.indexOf(token)
+    while (index >= 0) {
+        const before = name[index - 1]
+        const after = name[index + token.length]
+        const isWord = (char: string | undefined) => !!char && /[\p{L}\p{N}_]/u.test(char)
+        if (!isWord(before) && !isWord(after)) return true
+        index = name.indexOf(token, index + 1)
+    }
+    return false
+}
+
 /**
  * Find the slideshow window for a deck.
- * The slideshow window is titled like "PowerPoint Slide Show - deck.pptx" (the text before the file name is localized),
- * the editor window like "deck.pptx - PowerPoint". Returns the best group of candidates, editor windows last.
+ * `match` can be selected automatically: a window of the presentation app (or with a slideshow title) that names this deck,
+ * and is not the editor window ("deck.pptx - PowerPoint"). Browsers, other decks and editor windows never auto-select.
+ * `choices` is everything that could be it, for the operator to pick from.
  */
-export function findSlideshowWindows(windows: CaptureWindow[], fileName: string, appName: string): CaptureWindow[] {
+export function findSlideshowWindows(windows: CaptureWindow[], fileName: string, appName: string): { match: CaptureWindow[]; choices: CaptureWindow[] } {
     const file = normalizeTitle(fileName)
     const base = normalizeTitle(baseName(fileName))
     const app = normalizeTitle(appName)
-    if (!file) return []
+    if (!file) return { match: [], choices: [] }
 
+    const apps = [...new Set([app, "powerpoint", "keynote"].filter(Boolean))]
     const list = windows.filter((window) => window?.name).map((window) => ({ window, name: normalizeTitle(window.name) }))
 
-    // "deck.pptx - PowerPoint" or "deck - PowerPoint" is the editor, not the slideshow
-    const isEditor = (name: string) => name.startsWith(file + " - ") || name.startsWith(base + " - ") || name.endsWith(" - " + app)
-    const pick = (test: (name: string) => boolean) => list.filter((a) => test(a.name)).map((a) => a.window)
-    const notEditor = (test: (name: string) => boolean) => pick((name) => test(name) && !isEditor(name))
+    const isDeck = (name: string) => mentions(name, file) || mentions(name, base)
+    const isApp = (name: string) => apps.some((a) => name.includes(a))
+    const isSlideshow = (name: string) => slideshowTitle.test(name)
+    const isEditor = (name: string) => !isSlideshow(name) && (name.startsWith(file + " - ") || name.startsWith(base + " - ") || apps.some((a) => name.endsWith(" - " + a)))
 
-    const tiers = [
-        notEditor((name) => name.includes(app) && name.includes(file)),
-        notEditor((name) => name.includes(app) && name.includes(base)),
-        // localized slideshow titles may not contain the app name
-        notEditor((name) => name.includes(file)),
-        pick((name) => name.includes(app) && name.includes(base)),
-        pick((name) => name.includes(app) || name.includes(base))
-    ]
+    const match = list.filter(({ name }) => isDeck(name) && (isApp(name) || isSlideshow(name)) && !isEditor(name)).map((a) => a.window)
+    const choices = list.filter(({ name }) => isDeck(name) || isApp(name)).map((a) => a.window)
 
-    return tiers.find((tier) => tier.length) || []
+    return { match, choices }
 }
