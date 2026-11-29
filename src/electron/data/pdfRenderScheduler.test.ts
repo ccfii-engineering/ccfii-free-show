@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { runPreviewWithRendererLock, runWithRendererLock } from "./pdfRenderScheduler"
+import { runPreviewWithRendererLock, runWithRendererLock, waitForRendererIdle } from "./pdfRenderScheduler"
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 5))
 const gate = () => {
@@ -105,5 +105,21 @@ describe("PDF render scheduler", () => {
             )
         ).rejects.toThrow("Permission denied")
         expect(otherCalls).toBe(1)
+    })
+
+    it("tells when the slot is idle: at once when free, after the import and the waiting previews otherwise", async () => {
+        await waitForRendererIdle()
+
+        const importing = gate()
+        const events: string[] = []
+        const imported = runWithRendererLock(undefined, async () => void (await importing.promise))
+        const preview = runPreviewWithRendererLock(async () => void events.push("preview"))
+        const idle = waitForRendererIdle().then(() => events.push("idle"))
+        await tick()
+        expect(events).toEqual([])
+
+        importing.open()
+        await Promise.all([imported, preview, idle])
+        expect(events).toEqual(["preview", "idle"])
     })
 })

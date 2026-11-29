@@ -5,6 +5,7 @@ import { ToMain } from "../../../types/IPC/ToMain"
 import { sendToMain } from "../../IPC/main"
 import { closeDeck } from "./closeDeck"
 import { cleanupDeckCopies, cleanupSlideImages, createDeckCopy, getSlideImageFolder } from "./deckCopy"
+import { waitForRendererIdle } from "../../data/pdfRenderScheduler"
 import { SlideImages } from "./slideImages"
 import { compareDeck, readDeckInfo } from "./deckInfo"
 import { safeCopyToken } from "../../../common/presentation/copyName"
@@ -47,6 +48,8 @@ interface Deck {
     placeShow?(rect: { x: number; y: number; width: number; height: number }): Promise<unknown>
     /** export slide `index` (1 based) as a PNG file, when nothing else waits for the connector */
     exportSlide?(index: number, file: string): Promise<void>
+    /** macOS boot: only what is needed before START (PowerPoint's PDF export, short timeout), never page rendering */
+    prepareSlideImages?(): Promise<void>
     /** an export is running now (it can delay other requests) */
     isExporting?(): boolean
     /** app quit: ends the connector process (Windows) */
@@ -114,7 +117,9 @@ function ensureSlideImages(show: Deck, slides: number) {
             () => {
                 if (token === launchToken) republishImages()
             },
-            () => imagesAllowed && Date.now() - lastActivityAt >= 3000
+            () => imagesAllowed && Date.now() - lastActivityAt >= 3000,
+            undefined,
+            waitForRendererIdle
         )
     }
     slideImages.setSlides(slides)
@@ -127,6 +132,11 @@ function startSlideImages(show: Deck, slides: number, position: number) {
 /** During boot, before the show starts and nobody waits: the first two slides (the current one and the next) get their pictures. */
 async function primeSlideImages(show: Deck) {
     if (!show.exportSlide) return
+    // macOS: the boot never waits for page rendering (the shared PDF renderer can be busy with an import): the pictures follow after START
+    if (show.prepareSlideImages) {
+        await show.prepareSlideImages().catch(() => {})
+        return
+    }
     let slides = 0
     try {
         slides = Number((await withTimeout(show.stat()))?.slides)
@@ -877,6 +887,8 @@ async function settleAfterStep(show: Deck, first: any, session: number, serial: 
     const deadline = Date.now() + 2500
     while (inTransition(stat) && Date.now() < deadline) {
         await sleep(150)
+        // the budget is wall-clock time: no new stat once it has passed
+        if (Date.now() >= deadline) return stat
         if (session !== generation || serial !== launchSerial) return stat
         try {
             stat = (await withTimeout(show.stat())) || {}

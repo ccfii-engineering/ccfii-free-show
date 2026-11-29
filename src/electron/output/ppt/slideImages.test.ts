@@ -142,6 +142,40 @@ describe("SlideImages pacing", () => {
     })
 })
 
+describe("SlideImages when the renderer stays busy", () => {
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 10))
+
+    it("after a cancelled export nothing is tried until the renderer is idle, then the pictures continue from the current slide", async () => {
+        const attempts: number[] = []
+        let cancel = true
+        let idle = () => {}
+        const waits = vi.fn(() => new Promise<void>((resolve) => (idle = resolve)))
+        const images = new SlideImages(
+            "/tmp/x/images-a",
+            async (index) => {
+                attempts.push(index)
+                if (cancel) throw "export cancelled"
+            },
+            () => {},
+            () => true,
+            1,
+            waits
+        )
+        images.setSlides(3)
+        await settle()
+        // no loop, no retry storm: one attempt, then the pump waits
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        expect(attempts).toEqual([1])
+        expect(waits).toHaveBeenCalledTimes(1)
+
+        cancel = false
+        idle()
+        await settle()
+        expect(attempts).toEqual([1, 1, 2, 3])
+        expect(images.current()).toBe(path.join("/tmp/x/images-a", "slide-1.png"))
+    })
+})
+
 describe("reading and cleaning up pictures", () => {
     let root = ""
     beforeAll(() => {

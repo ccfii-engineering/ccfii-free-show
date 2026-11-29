@@ -28,6 +28,7 @@ const h = vi.hoisted(() => ({
     cleanupImages: vi.fn(async () => {}),
     exported: [] as number[],
     pictures: false,
+    prepare: false,
     exportGate: undefined as undefined | Promise<void>,
     exporting: false,
     expectedDeck: null as any,
@@ -63,6 +64,8 @@ vi.mock("slideshow", () => ({
                   h.exported.push(index)
               })
             : undefined
+        // only the macOS connector prepares the pictures during boot (PowerPoint's PDF export, never page rendering)
+        prepareSlideImages = h.prepare ? vi.fn(async () => {}) : undefined
         // only the macOS connector places the show after it started
         placeShow = h.place
             ? vi.fn(async () => {
@@ -194,6 +197,7 @@ beforeEach(() => {
     h.cleanupImages.mockClear()
     h.exported = []
     h.pictures = false
+    h.prepare = false
     h.exportGate = undefined
     h.exporting = false
     h.expectedDeck = null
@@ -340,6 +344,31 @@ describe("state updates", () => {
             const done = reads
             await vi.advanceTimersByTimeAsync(1000)
             expect(reads).toBe(done)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it("never starts a new stat once the 2.5 s fade budget has passed, measured by the clock", async () => {
+        vi.useFakeTimers()
+        try {
+            h.stat = { state: "viewing", position: 2, slides: 4 }
+            const { startSlideshow, presentationControl } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
+            const starts: number[] = []
+            let begin = 0
+            // the fade begins with the step; the pause that ends past the 2.5 s deadline must not be followed by another stat
+            h.instances[0].next.mockImplementation(async () => void (begin = Date.now()))
+            h.instances[0].stat.mockImplementation(async () => {
+                if (!begin) return { state: "viewing", slides: 4, position: 2 }
+                starts.push(Date.now())
+                return { state: "viewing", slides: 4, position: 0 }
+            })
+            await presentationControl({ action: "next", token: "t1" })
+            await vi.advanceTimersByTimeAsync(4000)
+
+            expect(starts.length).toBeGreaterThan(2)
+            expect(starts.filter((at) => at - begin >= 2500)).toEqual([])
         } finally {
             vi.useRealTimers()
         }
@@ -1389,6 +1418,39 @@ describe("a respawned connector", () => {
             expect(h.sent.mock.calls.some((c) => c[1]?.id === undefined)).toBe(false)
             expect(h.updateValue.mock.calls.some((c) => c[0].value === true)).toBe(false)
             expect(h.sent.mock.calls.some((c) => c[1]?.id === "deck.pptx" && c[1]?.stat?.state === "viewing")).toBe(true)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+})
+
+describe("macOS launch while the PDF renderer is busy", () => {
+    it("starts the show at once without rendering any page, and the pictures follow after the renderer is free", async () => {
+        vi.useFakeTimers()
+        try {
+            h.pictures = true
+            h.prepare = true
+            h.stat = { state: "viewing", position: 1, slides: 3 }
+            // an import holds the renderer: every page waits
+            let importDone = () => {}
+            h.exportGate = new Promise<void>((resolve) => (importDone = resolve))
+            const { startSlideshow } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+
+            const show = h.instances[0]
+            expect(show.prepareSlideImages).toHaveBeenCalledTimes(1)
+            expect(show.start).toHaveBeenCalledTimes(1)
+            // no page was asked for before START
+            const beforeStart = show.exportSlide.mock.invocationCallOrder.filter((order: number) => order < show.start.mock.invocationCallOrder[0])
+            expect(beforeStart).toEqual([])
+
+            // the show goes on while the renderer is busy; the first page waits in the background
+            await vi.advanceTimersByTimeAsync(6000)
+            expect(h.exported).toEqual([])
+
+            importDone()
+            await vi.advanceTimersByTimeAsync(6000)
+            expect(h.exported.slice(0, 3)).toEqual([1, 2, 3])
         } finally {
             vi.useRealTimers()
         }

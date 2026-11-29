@@ -31,7 +31,9 @@ export class SlideImages {
         private onChange: () => void,
         // background exports wait for this (no step for a while), the first pictures made before the show do not
         private canExport: () => boolean = () => true,
-        private retryMs = 500
+        private retryMs = 500,
+        // after an export was cancelled (the renderer stayed busy through every retry) the pictures wait for this before the next try
+        private waitForIdle: () => Promise<void> = () => Promise.resolve()
     ) {}
 
     setSlides(count: number) {
@@ -67,18 +69,21 @@ export class SlideImages {
         this.files.clear()
     }
 
-    private async exportOne(index: number) {
+    /** true when the export was cancelled and should be tried again once the renderer is idle */
+    private async exportOne(index: number): Promise<boolean> {
         const file = path.join(this.folder, `slide-${index}.png`)
         try {
             await this.exportSlide(index, file)
-            if (this.stopped) return
+            if (this.stopped) return false
             this.files.set(index, file)
             this.onChange()
         } catch (err) {
-            // a step cancelled the queued export: it is tried again later. Any other failure: this slide stays without a picture
+            // the renderer stayed busy through every retry: tried again later. Any other failure: this slide stays without a picture
+            if (err === "export cancelled") return true
             if (err === "exports disabled") this.disabled = true
-            else if (err !== "export cancelled") this.failed.add(index)
+            else this.failed.add(index)
         }
+        return false
     }
 
     private async pump() {
@@ -94,7 +99,8 @@ export class SlideImages {
                     await new Promise((resolve) => setTimeout(resolve, this.retryMs))
                     continue
                 }
-                await this.exportOne(index)
+                // no retry storm: after a cancelled export nothing more is tried until the renderer is idle
+                if (await this.exportOne(index)) await this.waitForIdle()
             }
         } finally {
             this.running = false

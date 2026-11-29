@@ -5,6 +5,7 @@
 type Waiter = { priority: boolean; go: () => void }
 
 const waiting: Waiter[] = []
+const idleWaiters: (() => void)[] = []
 let busy = false
 
 function startNext() {
@@ -20,10 +21,17 @@ function acquire(priority: boolean): Promise<() => void> {
         const release = () => {
             busy = false
             startNext()
+            if (!busy && !waiting.length) idleWaiters.splice(0).forEach((resolve) => resolve())
         }
         waiting.push({ priority, go: () => resolve(release) })
         startNext()
     })
+}
+
+/** Resolves when no job holds the slot and none waits for it (at once when that is already so). Nothing is polled. */
+export function waitForRendererIdle(): Promise<void> {
+    if (!busy && !waiting.length) return Promise.resolve()
+    return new Promise((resolve) => idleWaiters.push(resolve))
 }
 
 function abortError() {

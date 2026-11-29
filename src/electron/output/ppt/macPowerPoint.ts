@@ -29,6 +29,8 @@ export interface MacPowerPointOptions {
     /** the number of pages of the PDF: when it differs from the number of visible slides no picture is shown (a wrong one is worse than none) */
     countPages?: (pdfPath: string) => Promise<number>
     home?: string
+    /** boot: how long the PDF export may take before the show starts without pictures (the pictures then follow in the background) */
+    prepareTimeoutMs?: number
 }
 
 const prelude = `
@@ -161,6 +163,9 @@ function buildScript(name: string) {
 interface PdfPages {
     file: string
     pageOf: (number | undefined)[]
+    visible: number
+    /** the page count was checked against the visible slides (a render job: done in the background, never during boot) */
+    checked?: Promise<void>
 }
 
 export class MacPowerPoint {
@@ -175,7 +180,10 @@ export class MacPowerPoint {
         private options: MacPowerPointOptions = {}
     ) {
         // pictures need a renderer; without one the Deck has no exportSlide at all
-        if (!options.renderPage) this.exportSlide = undefined
+        if (!options.renderPage) {
+            this.exportSlide = undefined
+            this.prepareSlideImages = undefined
+        }
     }
 
     private call(name: string, args: string[] = [], timeout = 4000): Promise<any> {
@@ -246,7 +254,9 @@ export class MacPowerPoint {
     exportSlide?: (index: number, file: string) => Promise<void> = async (index, file) => {
         if (this.picturesOff) throw "exports disabled"
         try {
-            const { file: pdf, pageOf } = await this.ensurePdf()
+            const pages = await this.ensurePdf()
+            const { file: pdf, pageOf } = pages
+            await this.checkPageCount(pages)
             const page = pageOf[index - 1]
             if (page === undefined) throw "no picture"
             const png = await this.options.renderPage!(pdf, page)
@@ -261,6 +271,35 @@ export class MacPowerPoint {
             console.info("Slide pictures are not available on this Mac:", err)
             throw "exports disabled"
         }
+    }
+
+    /**
+     * Boot: only PowerPoint's own PDF export (about 0.2 s), never page rendering, so the show cannot wait for the renderer. It gets its
+     * own short timeout; when it fails or is slow the show starts without pictures and the background pump goes on from there.
+     */
+    prepareSlideImages? = async (): Promise<void> => {
+        if (this.picturesOff) return
+        const ready = this.ensurePdf().then(
+            () => {},
+            () => {}
+        )
+        let timer: NodeJS.Timeout | undefined
+        const timeout = new Promise<void>((resolve) => (timer = setTimeout(resolve, this.options.prepareTimeoutMs ?? 3000)))
+        await Promise.race([ready, timeout]).finally(() => clearTimeout(timer))
+    }
+
+    // a mismatch (a wrong picture is worse than none) throws an Error: the pictures are turned off by the caller
+    private async checkPageCount(pages: PdfPages) {
+        const countPages = this.options.countPages
+        if (!countPages) return
+        if (!pages.checked) {
+            pages.checked = countPages(pages.file).then((count) => {
+                if (count !== pages.visible) throw new Error(`The PDF has ${count} pages for ${pages.visible} visible slides`)
+            })
+            // a failed check is tried again by the next export (a busy renderer), a mismatch ends the pictures
+            pages.checked.catch(() => (pages.checked = undefined))
+        }
+        await pages.checked
     }
 
     private async ensurePdf(): Promise<PdfPages> {
@@ -297,11 +336,7 @@ export class MacPowerPoint {
         const pageOf: (number | undefined)[] = []
         let visible = 0
         for (const isHidden of hidden) pageOf.push(isHidden ? undefined : visible++)
-        if (this.options.countPages) {
-            const pages = await this.options.countPages(pdf)
-            if (pages !== visible) throw new Error(`The PDF has ${pages} pages for ${visible} visible slides`)
-        }
-        return { file: pdf, pageOf }
+        return { file: pdf, pageOf, visible }
     }
 
     // closing is closeDeck.ts (never saves)

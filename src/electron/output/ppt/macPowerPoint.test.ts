@@ -395,7 +395,56 @@ describe("MacPowerPoint slide pictures", () => {
         expect(await mac["call"]("hidden", [mac["target"]])).toEqual([false, true, false])
     })
 
+    it("boot: prepareSlideImages makes only the PDF, never counts or renders a page; the count is checked by the first background export", async () => {
+        const base = home()
+        const { exec, calls } = exporter(true)
+        const renderPage = vi.fn(async () => Buffer.from("PNG"))
+        const countPages = vi.fn(async () => 4)
+        const mac = new MacPowerPoint(exec, { token: "t1", renderPage, countPages, home: base })
+        mac["target"] = "/tmp/freeshow-ppt/Se\u00f1or Deck (FreeShow t1).pptx"
+
+        await mac.prepareSlideImages!()
+        expect(calls.filter((args) => args[0] === "-e")).toHaveLength(1)
+        expect(countPages).not.toHaveBeenCalled()
+        expect(renderPage).not.toHaveBeenCalled()
+
+        await mac.exportSlide!(1, path.join(base, "i", "slide-1.png"))
+        await mac.exportSlide!(2, path.join(base, "i", "slide-2.png"))
+        // one PDF, one count, one render per page
+        expect(calls.filter((args) => args[0] === "-e")).toHaveLength(1)
+        expect(countPages).toHaveBeenCalledTimes(1)
+        expect(renderPage).toHaveBeenCalledTimes(2)
+    })
+
+    it("boot: a slow or failing PDF export ends the wait after its own short timeout, never throws, and the pictures follow later", async () => {
+        const base = home()
+        let release = () => {}
+        const slow = new Promise<void>((resolve) => (release = resolve))
+        const exec = vi.fn((_file: string, args: string[], _options: any, callback: (error: Error | null, stdout?: string) => void) => {
+            if (args[0] === "-l") return callback(null, ok(args[3].includes("slideShowTransition.hidden()") ? [false, false] : nfd("Deck.pptx")) + "\n")
+            void slow.then(() => {
+                fs.writeFileSync(args[4], "%PDF")
+                callback(null, "")
+            })
+        }) as any
+        const mac = new MacPowerPoint(exec, { token: "t1", renderPage: async () => Buffer.from("PNG"), countPages: async () => 2, home: base, prepareTimeoutMs: 30 })
+        mac["target"] = "/tmp/freeshow-ppt/Deck.pptx"
+
+        const started = Date.now()
+        await mac.prepareSlideImages!()
+        expect(Date.now() - started).toBeLessThan(1000)
+
+        release()
+        await mac.exportSlide!(1, path.join(base, "i", "slide-1.png"))
+        expect(fs.readFileSync(path.join(base, "i", "slide-1.png"), "utf8")).toBe("PNG")
+
+        const failing = new MacPowerPoint(exporter(false).exec, { token: "t2", renderPage: async () => Buffer.from("PNG"), countPages: async () => 2, home: base })
+        failing["target"] = "/tmp/freeshow-ppt/Deck.pptx"
+        await expect(failing.prepareSlideImages!()).resolves.toBeUndefined()
+    })
+
     it("has no pictures without a renderer", () => {
         expect(new MacPowerPoint(vi.fn() as any).exportSlide).toBeUndefined()
+        expect(new MacPowerPoint(vi.fn() as any).prepareSlideImages).toBeUndefined()
     })
 })
