@@ -19,7 +19,14 @@ describe("toRemotePptState", () => {
         for (const state of ["editing", "started", "closed", "running", undefined]) {
             expect(toRemotePptState({ ...data, stat: { state, position: 2, slides: 3 } })).toBeNull()
         }
-        expect(toRemotePptState({ ...data, stat: { state: "playing", position: 2, slides: 3 } })).not.toBeNull()
+        expect(toRemotePptState({ ...data, stat: { state: "playing", position: 2, slides: 3 } })).toBeNull()
+    })
+
+    it("maps the end screen (null position while viewing) to an ended state, not slide 1", () => {
+        const ended = toRemotePptState({ ...data, stat: { state: "viewing", position: null, slides: 4 } })
+        expect(ended).toEqual({ id: "deck.pptx", position: 4, slides: 4, title: "End of slideshow", notes: "", ended: true })
+        expect(toRemotePptState({ ...data, stat: { state: "viewing", position: 1, slides: 4, ended: true } })?.ended).toBe(true)
+        expect(toRemotePptState({ ...data, stat: { state: "editing", position: null, slides: 4 } })).toBeNull()
     })
 
     it("tolerates missing titles and notes", () => {

@@ -103,4 +103,27 @@ describe("findSlideshowWindows", () => {
         const windows = [w("PowerPoint Slide Show - deck (FreeShow abc123).pptx"), w("PowerPoint Slide Show - other (FreeShow abc123).pptx")]
         expect(find(windows, "deck.pptx").match).toEqual([windows[0]])
     })
+
+    it("matches the real macOS titles with brackets and no extension", () => {
+        const windows = [w("PowerPoint Presenter View - [controller-test]"), w("controller-test"), w("PowerPoint Slide Show - [controller-test]")]
+        const result = find(windows, "controller-test.pptx")
+        expect(result.match).toEqual([windows[2]])
+        // Presenter View after the slideshow, then the editor; the editor and Presenter View are never auto-selected
+        expect(result.choices).toEqual([windows[2], windows[0], windows[1]])
+    })
+
+    it("keeps an en dash inside the deck name", () => {
+        const windows = [w("Gratitude Changes v1.2 \u2013 Se\u00f1or"), w("PowerPoint Slide Show - [Gratitude Changes v1.2 \u2013 Se\u00f1or]"), w("PowerPoint Presenter View - [Gratitude Changes v1.2 \u2013 Se\u00f1or]")]
+        const result = find(windows, "Gratitude Changes v1.2 \u2013 Se\u00f1or.pptx")
+        expect(result.match).toEqual([windows[1]])
+        expect(result.choices).toEqual([windows[1], windows[2], windows[0]])
+    })
+
+    it("matches the managed copy name inside brackets and the Windows form without brackets", () => {
+        const copy = w("PowerPoint Slide Show - [controller-test (FreeShow abc123)]")
+        const win = w("PowerPoint Slide Show - controller-test.pptx")
+        expect(find([copy], "controller-test.pptx").match).toEqual([copy])
+        expect(find([win], "controller-test.pptx").match).toEqual([win])
+        expect(find([w("PowerPoint Slide Show - [other (FreeShow abc123)]")], "controller-test.pptx").match).toEqual([])
+    })
 })

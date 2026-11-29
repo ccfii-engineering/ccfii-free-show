@@ -7,6 +7,7 @@ import { closeDeck } from "./closeDeck"
 import { cleanupDeckCopies, createDeckCopy } from "./deckCopy"
 import { compareDeck, readDeckInfo } from "./deckInfo"
 import { decodeConnectorText } from "./connectorText"
+import { MacPowerPoint } from "./macPowerPoint"
 import { OutputHelper } from "../OutputHelper"
 import { OutputValues } from "../helpers/OutputValues"
 
@@ -162,11 +163,16 @@ async function initPresentation(path: string, program = "powerpoint") {
     }
 
     try {
-        currentSlideshow = new Slideshow(program, isProd)
+        if (process.platform === "darwin" && program === "powerpoint") {
+            // our own connector: the package's Mac connector cannot open decks and plays presentations[0]
+            currentSlideshow = new MacPowerPoint() as unknown as Slideshow
+        } else {
+            currentSlideshow = new Slideshow(program, isProd)
 
-        // Fix encoding to allow non-English characters.
-        ;(currentSlideshow as any).connector.c.stdin.setEncoding("latin1")
-        ;(currentSlideshow as any).connector.c.stdout.setEncoding("latin1")
+            // Fix encoding to allow non-English characters.
+            ;(currentSlideshow as any).connector.c.stdin.setEncoding("latin1")
+            ;(currentSlideshow as any).connector.c.stdout.setEncoding("latin1")
+        }
     } catch (err) {
         if ((err as Error).message.includes("unsupported platform")) {
             sendToMain(ToMain.ALERT, "Presentation app could not start, try opening it manually!")
@@ -393,7 +399,10 @@ async function updateState() {
     }
     if (session !== generation) return
 
-    // go live with the position first: titles and notes can fail (e.g. a quote in a note breaks the connector's JSON)
+    // the end screen ("End of slide show, click to exit") reports a null position while still viewing
+    if (stat?.state === "viewing" && stat.position === null) stat = { ...stat, ended: true }
+
+    // go live with the position first: titles and notes can fail (e.g. on Windows a quote in a note breaks the connector's JSON; on macOS the package drops curly quotes and emoji)
     publish({ id, stat, info: lastInfo })
 
     try {

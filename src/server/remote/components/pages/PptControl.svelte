@@ -13,7 +13,7 @@
 
 <div class="ppt">
     <header>
-        <span class="count">{state ? `${state.position} / ${state.slides}` : "- / -"}</span>
+        <span class="count">{state ? (state.ended ? "End" : `${state.position} / ${state.slides}`) : "- / -"}</span>
         <h2>{state?.title || slide?.name || ""}</h2>
     </header>
 

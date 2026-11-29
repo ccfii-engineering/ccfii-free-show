@@ -47,6 +47,16 @@ vi.mock("slideshow", () => ({
 }))
 vi.mock("../..", () => ({ getMainWindow: () => ({ focus: h.focus }), isProd: true }))
 vi.mock("../../IPC/main", () => ({ sendToMain: (...args: any[]) => h.sent(...args) }))
+vi.mock("./macPowerPoint", async () => {
+    const { default: Slideshow } = await import("slideshow")
+    return {
+        MacPowerPoint: class {
+            constructor() {
+                return new (Slideshow as any)()
+            }
+        }
+    }
+})
 vi.mock("./deckCopy", () => ({
     createDeckCopy: async (original: string, token: string) => {
         h.copies.push(original)
@@ -189,6 +199,15 @@ describe("state updates", () => {
         } finally {
             vi.useRealTimers()
         }
+    })
+
+    it("marks the end screen (viewing with a null position) as ended", async () => {
+        h.stat = { state: "viewing", position: null, slides: 4 }
+        const { startSlideshow } = await load()
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
+
+        const live = h.sent.mock.calls.map((c) => c[1]).find((state) => state?.id === "deck.pptx")
+        expect(live.stat).toMatchObject({ state: "viewing", position: null, ended: true })
     })
 
     it("keeps the last good titles and notes when a later info() fails", async () => {

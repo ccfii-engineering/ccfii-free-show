@@ -26,20 +26,42 @@ function baseName(fileName: string) {
 // "Slide Show" in the languages PowerPoint is commonly used in (the part before the file name is localized)
 const slideshowTitle = /(slide ?show|diaporama|diashow|bildschirmpr\S*sentation|presentación|presentaci[oó]n en pantalla|presentazione|apresentação|vertoning|スライド ?ショー|幻灯片放映|슬라이드 ?쇼)/
 
-// titles are split into segments on a spaced hyphen, en dash or em dash: "PowerPoint Slide Show - deck.pptx"
-const segmentsOf = (name: string) => name.split(/ [-\u2013\u2014] /).map((part) => part.trim())
-
 // a browser title ("deck.pptx - Google Chrome") is never a slideshow window, even with "PowerPoint Slide Show" in it
 const browserName = /^((google|microsoft|mozilla) )?(chrome|chromium|edge|firefox|safari|brave|opera|vivaldi|arc)( browser)?$/
+const presenterView = /presenter view|referentenansicht|vue de l'?animateur/
+
+// titles are split into segments on a spaced hyphen, en dash or em dash
+const segmentsOf = (name: string) => name.split(/ [-\u2013\u2014] /).map((part) => part.trim())
+
+/**
+ * "<slideshow title> - [<name>]" (macOS) or "<slideshow title> - <name>" (Windows): the name is everything after the first
+ * separator, so a deck name that has its own dash ("Gratitude Changes v1.2 \u2013 Se\u00f1or") stays whole.
+ */
+function splitSlideshowTitle(title: string): { prefix: string; name: string } | null {
+    const hyphen = title.indexOf(" - ")
+    let index = hyphen
+    let length = 3
+    if (index < 0) {
+        const dash = title.search(/ [\u2013\u2014] /)
+        if (dash < 0) return null
+        index = dash
+    }
+    const prefix = title.slice(0, index).trim()
+    if (!slideshowTitle.test(prefix) && !presenterView.test(prefix)) return null
+
+    let name = title.slice(index + length).trim()
+    if (name.startsWith("[") && name.endsWith("]")) name = name.slice(1, -1).trim()
+    return { prefix, name }
+}
 
 /**
  * Find the slideshow window for a deck.
  * `match` can be selected automatically. All of these must hold:
- * - a segment of the title equals the deck file name or its base name exactly (so "new deck.pptx" or "deck2.pptx" do not match),
- * - the title is a PowerPoint/Keynote window (an app-name segment or a localized slideshow title),
- * - it is not the editor window ("deck.pptx - PowerPoint"),
- * - no segment is a browser name.
- * `choices` is everything that could be it, for the operator to pick from.
+ * - the title is "<slideshow title> - [<name>]" and <name> is exactly the deck file name, its base name or the managed copy's name
+ *   (so "new deck.pptx" or "deck2.pptx" do not match),
+ * - it is not a Presenter View window and no segment is a browser name.
+ * `choices` is everything that could be it for the operator to pick from: the slideshow window first, then Presenter View,
+ * then the editor and other windows of the app.
  */
 export function findSlideshowWindows(windows: CaptureWindow[], fileName: string, appName: string): { match: CaptureWindow[]; choices: CaptureWindow[] } {
     const file = normalizeTitle(fileName)
@@ -47,34 +69,33 @@ export function findSlideshowWindows(windows: CaptureWindow[], fileName: string,
     const app = normalizeTitle(appName)
     if (!file) return { match: [], choices: [] }
 
-    const list = windows.filter((window) => window?.name).map((window) => ({ window, parts: analyze(window.name, file, base, app) }))
-
-    const match = list.filter(({ parts: p }) => p.isDeck && (p.isApp || p.isSlideshow) && !p.isEditor && !p.isBrowser).map((a) => a.window)
-    const choices = list.filter(({ parts: p }) => p.isDeck || p.isApp || p.isSlideshow).map((a) => a.window)
-
-    return { match, choices }
-}
-
-// app and slideshow words are read from the segments that are not the deck name ("Diaporama.pptx - PowerPoint" is not a slideshow)
-function analyze(title: string, file: string, base: string, app: string) {
+    const isDeckName = (name: string) => [name, copyOf(name)].some((value) => value === file || value === base)
     const apps = [...new Set([app, "powerpoint", "keynote"].filter(Boolean))]
-    const segments = segmentsOf(normalizeTitle(title))
-    // the managed copy is named "<base> (FreeShow <token>)", so its window still names the deck
-    const isDeckPart = (part: string) => part === file || part === base || copyOf(part) === file || copyOf(part) === base
-    const others = segments.filter((part) => !isDeckPart(part))
 
-    const isDeck = segments.some(isDeckPart)
-    const isApp = others.some((part) => apps.includes(part))
-    const isSlideshow = others.some((part) => slideshowTitle.test(part))
-    const isEditor = !isSlideshow && isDeckPart(segments[0]) && isApp
-    const isBrowser = segments.some((part) => browserName.test(part))
-    return { isDeck, isApp, isSlideshow, isEditor, isBrowser }
+    const slideshow: CaptureWindow[] = []
+    const presenter: CaptureWindow[] = []
+    const others: CaptureWindow[] = []
+    for (const window of windows) {
+        if (!window?.name) continue
+        const title = normalizeTitle(window.name)
+        const parts = splitSlideshowTitle(title)
+        const browser = segmentsOf(title).some((part) => browserName.test(part))
+
+        if (parts && isDeckName(parts.name) && !browser) {
+            if (presenterView.test(parts.prefix)) presenter.push(window)
+            else slideshow.push(window)
+        } else if (isDeckName(title) || segmentsOf(title).some((part) => isDeckName(part) || apps.includes(part)) || parts) {
+            // the editor ("deck", "deck.pptx - PowerPoint"), another deck's slideshow or other windows of the app
+            others.push(window)
+        }
+    }
+
+    return { match: slideshow, choices: [...slideshow, ...presenter, ...others] }
 }
 
-/** A window the operator picked earlier must still be this deck's window, not a browser and not the editor window. */
+/** A window the operator picked earlier must still be this deck's slideshow window, not a browser, the editor or Presenter View. */
 export function isSavedWindowAllowed(title: string, fileName: string, appName: string) {
-    const parts = analyze(title, normalizeTitle(fileName), normalizeTitle(baseName(fileName)), normalizeTitle(appName))
-    return parts.isDeck && !parts.isBrowser && !parts.isEditor
+    return findSlideshowWindows([{ id: "saved", name: title }], fileName, appName).match.length === 1
 }
 
 /** All windows for the chooser: likely ones first, the rest after, nothing twice. */
