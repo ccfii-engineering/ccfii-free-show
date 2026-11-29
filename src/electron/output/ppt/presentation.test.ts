@@ -30,7 +30,9 @@ const h = vi.hoisted(() => ({
     pictures: false,
     exportGate: undefined as undefined | Promise<void>,
     exporting: false,
-    expectedDeck: null as any
+    expectedDeck: null as any,
+    place: false,
+    placeError: undefined as any
 }))
 
 vi.mock("slideshow", () => ({
@@ -59,6 +61,12 @@ vi.mock("slideshow", () => ({
             ? vi.fn(async (index: number) => {
                   await h.exportGate
                   h.exported.push(index)
+              })
+            : undefined
+        // only the macOS connector places the show after it started
+        placeShow = h.place
+            ? vi.fn(async () => {
+                  if (h.placeError) throw h.placeError
               })
             : undefined
         isExporting = () => h.exporting
@@ -158,6 +166,8 @@ async function load() {
 
 beforeEach(() => {
     h.platform = "win32"
+    h.place = false
+    h.placeError = undefined
     h.openGate = undefined
     vi.spyOn(process, "platform", "get").mockImplementation(() => h.platform as NodeJS.Platform)
     h.instances.length = 0
@@ -692,6 +702,81 @@ describe("projector placement", () => {
 
         expect(h.instances[0].restoreDisplay).toHaveBeenCalledTimes(1)
         expect(aot(true)).toEqual(["out1"])
+    })
+
+    describe("macOS", () => {
+        beforeEach(() => {
+            h.platform = "darwin"
+            h.place = true
+        })
+
+        it("starts the show, moves it to the output's display bounds, hands the output off and restores it on stop", async () => {
+            const { startSlideshow, presentationControl } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+
+            const show = h.instances[0]
+            expect(show.placeShow).toHaveBeenCalledWith({ x: 3840, y: 0, width: 1920, height: 1080 })
+            // moved after it started, and there is no display registry to change
+            expect(show.start.mock.invocationCallOrder[0]).toBeLessThan(show.placeShow.mock.invocationCallOrder[0])
+            expect(show.setDisplay).not.toHaveBeenCalled()
+            expect(show.displayFor).not.toHaveBeenCalled()
+            // the output is behind PowerPoint before the show starts
+            expect(aot(false)).toEqual(["out1"])
+            expect(h.updateValue.mock.invocationCallOrder[0]).toBeLessThan(show.start.mock.invocationCallOrder[0])
+            const { isOutputHandedOff } = await import("../helpers/OutputHandoff")
+            expect(isOutputHandedOff("out1")).toBe(true)
+
+            await presentationControl({ action: "stop" })
+            await vi.waitFor(() => expect(aot(true)).toEqual(["out1"]))
+            expect(show.restoreDisplay).not.toHaveBeenCalled()
+            expect(isOutputHandedOff("out1")).toBe(false)
+        })
+
+        it("restores the output when the show ends by itself", async () => {
+            vi.useFakeTimers()
+            try {
+                const { startSlideshow } = await load()
+                await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+                expect(aot(true)).toEqual([])
+
+                h.stat = { state: "editing", position: 1, slides: 3 }
+                await vi.advanceTimersByTimeAsync(5000)
+
+                expect(aot(true)).toEqual(["out1"])
+            } finally {
+                vi.useRealTimers()
+            }
+        })
+
+        it("alerts and does not start when the output is on the operator's display (two displays)", async () => {
+            h.outputs = [{ id: "out1", onTop: true, bounds: { x: 0, y: 0, width: 1920, height: 1080 } }]
+            const { startSlideshow } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+
+            expect(h.instances[0].start).not.toHaveBeenCalled()
+            expect(h.instances[0].placeShow).not.toHaveBeenCalled()
+            expect(h.sent.mock.calls.some((c) => c[0] === "ALERT")).toBe(true)
+        })
+
+        it("runs on the primary display with an alert when there is no output window", async () => {
+            h.outputs = []
+            const { startSlideshow } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
+
+            expect(h.instances[0].start).toHaveBeenCalled()
+            expect(h.instances[0].placeShow).not.toHaveBeenCalled()
+            expect(h.sent.mock.calls.some((c) => c[0] === "ALERT")).toBe(true)
+        })
+
+        it("stops the show and gives the output back when it cannot be moved", async () => {
+            h.placeError = "Slideshow not playing"
+            const { startSlideshow } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+
+            expect(h.instances[0].stop).toHaveBeenCalled()
+            expect(h.sent.mock.calls.some((c) => c[0] === "ALERT" && String(c[1]).includes("moved"))).toBe(true)
+            expect(aot(true)).toEqual(["out1"])
+        })
     })
 
     it("does not start when the output's display cannot be determined", async () => {

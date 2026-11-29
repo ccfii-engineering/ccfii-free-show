@@ -53,6 +53,8 @@ function splitSlideshowTitle(title: string): { prefix: string; name: string } | 
     // Windows: "PowerPoint Slide Show - [<file name with extension> [Read-Only]] - PowerPoint"
     name = name.replace(/ [-\u2013\u2014] (powerpoint|keynote)$/, "")
     if (name.startsWith("[") && name.endsWith("]")) name = name.slice(1, -1).trim()
+    // macOS: "[<name>  -  Read-Only]" (no extension, the read-only mark is a dash segment, often with double spaces)
+    name = name.replace(/\s+[-\u2013\u2014]\s+(read-only|schreibgesch\u00fctzt|lecture seule|solo lectura|sola lettura|\u53ea\u8bfb|\u8aad\u307f\u53d6\u308a\u5c02\u7528)$/i, "")
     name = name.replace(/ \[(read-only|schreibgesch\u00fctzt|lecture seule|solo lectura|sola lettura|\u53ea\u8bfb|\u8aad\u307f\u53d6\u308a\u5c02\u7528)\]$/, "")
     return { prefix, name }
 }

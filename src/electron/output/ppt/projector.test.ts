@@ -44,4 +44,15 @@ describe("chooseProjector", () => {
     it("works when the main window is unknown", () => {
         expect(chooseProjector("out", deps({ out: { x: 1920, y: 0, width: 1920, height: 1080 } }, null))).toMatchObject({ ok: true, displayId: 2 })
     })
+
+    it("names why it cannot place the show", () => {
+        expect(chooseProjector("out", deps({ out: { x: 0, y: 0, width: 1920, height: 1080 } }))).toMatchObject({ ok: false, code: "same-display" })
+        expect(chooseProjector("out", deps({}))).toMatchObject({ ok: false, code: "no-output" })
+    })
+
+    it("keeps the show on the only display (macOS with one screen) instead of refusing", () => {
+        const single = { ...deps({ out: { x: 0, y: 0, width: 1920, height: 1080 } }), displayCount: 1 }
+        expect(chooseProjector("out", single)).toMatchObject({ ok: true, displayId: 1 })
+        expect(chooseProjector("out", { ...single, displayCount: 2 }).ok).toBe(false)
+    })
 })

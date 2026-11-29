@@ -7,7 +7,10 @@ import { closeDeck } from "./closeDeck"
 import { cleanupDeckCopies, cleanupSlideImages, createDeckCopy, getSlideImageFolder } from "./deckCopy"
 import { SlideImages } from "./slideImages"
 import { compareDeck, readDeckInfo } from "./deckInfo"
+import { safeCopyToken } from "../../../common/presentation/copyName"
 import { MacPowerPoint } from "./macPowerPoint"
+import { cleanupPdfContainer } from "./pdfContainer"
+import { renderPdfPagePng } from "./pdfPageRenderer"
 import { chooseProjector } from "./projector"
 import { getDisplayStatePath, getProjectorDeps } from "./projectorElectron"
 import { clearDisplayState, recoverDisplay, saveDisplayState } from "./displayRecovery"
@@ -40,7 +43,9 @@ interface Deck {
     displayFor?(rect: { x: number; y: number; width: number; height: number }): Promise<string | null>
     setDisplay?(device: string): Promise<string | null>
     restoreDisplay?(previous: string | null): Promise<unknown>
-    /** Windows: export slide `index` (1 based) as a PNG file, when nothing else waits for the connector */
+    /** macOS: move the slide show window onto a display (the show starts fullscreen on the display PowerPoint chooses) */
+    placeShow?(rect: { x: number; y: number; width: number; height: number }): Promise<unknown>
+    /** export slide `index` (1 based) as a PNG file, when nothing else waits for the connector */
     exportSlide?(index: number, file: string): Promise<void>
     /** an export is running now (it can delay other requests) */
     isExporting?(): boolean
@@ -51,6 +56,8 @@ interface Deck {
 // copies left by an earlier session
 void cleanupDeckCopies()
 void cleanupSlideImages()
+// macOS: our own folder in PowerPoint's container (the PDF of a deck for the slide pictures)
+if (process.platform === "darwin") void cleanupPdfContainer()
 
 // a crash while a deck changed PowerPoint's slideshow screen: put the user's own setting back (Windows only)
 if (process.platform === "win32") {
@@ -135,6 +142,7 @@ function stopSlideImages() {
     slideImages = null
     lastState = null
     void cleanupSlideImages()
+    if (process.platform === "darwin") void cleanupPdfContainer()
 }
 
 // One way only: booting -> live -> ended. A session that ended can never become live again, whatever a later poll reports.
@@ -158,7 +166,8 @@ let launchSerial = 0
 
 /** Pick the projector, set PowerPoint's monitor and put FreeShow's output behind it. false (after an alert) when it cannot be done. */
 async function takeProjector(show: Deck): Promise<boolean> {
-    // only the Windows connector can place the show; macOS keeps PowerPoint's own choice
+    // macOS: the show cannot be told a display, it is moved there after it starts (placeShow)
+    if (show.placeShow) return takeProjectorMac()
     if (!show.displayFor || !show.setDisplay) return true
 
     const choice = chooseProjector(launchOutputId || undefined, getProjectorDeps())
@@ -194,9 +203,14 @@ async function takeProjector(show: Deck): Promise<boolean> {
         return false
     }
 
-    // PowerPoint must be in front of FreeShow's output on the projector
+    enrollOutputs(choice.outputIds)
+    return true
+}
+
+/** PowerPoint must be in front of FreeShow's output on the projector: the outputs on its display are handed off. */
+function enrollOutputs(outputIds: string[]) {
     OutputHelper.getAllOutputs().forEach((output) => {
-        if (!choice.outputIds.includes(output.id) || alwaysOnTopDisabled.includes(output.id)) return
+        if (!outputIds.includes(output.id) || alwaysOnTopDisabled.includes(output.id)) return
         // every output on this display is enrolled, also one configured off: a later switch to "on" is remembered, not applied
         const configured = output.window.isAlwaysOnTop()
         // off first (applied normally), then the handoff starts: from now on nothing puts the output above the deck
@@ -204,6 +218,32 @@ async function takeProjector(show: Deck): Promise<boolean> {
         setOutputHandoff(output.id, true, configured)
         alwaysOnTopDisabled.push(output.id)
     })
+}
+
+// where the macOS show goes once it started (the display of the target output, points)
+let pendingPlacement: { x: number; y: number; width: number; height: number } | null = null
+
+/**
+ * macOS: choose the display of the target output and hand its outputs off. Electron's display bounds (points, origin at the top left of
+ * the primary display) are the coordinates of the slide show window's position and size in AppleScript, so no conversion is needed.
+ * There is no display registry to change or restore. Never covers the operator's display.
+ */
+async function takeProjectorMac(): Promise<boolean> {
+    pendingPlacement = null
+    const choice = chooseProjector(launchOutputId || undefined, getProjectorDeps())
+    if (!choice.ok) {
+        if (choice.code === "no-output") {
+            // nothing to place on: the show runs on the primary display
+            sendToMain(ToMain.ALERT, choice.reason + " The presentation runs on the main display.")
+            return true
+        }
+        sendToMain(ToMain.ALERT, choice.reason)
+        return false
+    }
+
+    pendingPlacement = choice.rect
+    handoffOwner = launchSerial
+    enrollOutputs(choice.outputIds)
     return true
 }
 
@@ -380,7 +420,7 @@ async function initPresentation(path: string, program = "powerpoint") {
 
         if (process.platform === "darwin") {
             // our own connector: the package's Mac connector cannot open decks and plays presentations[0]
-            currentSlideshow = new MacPowerPoint()
+            currentSlideshow = new MacPowerPoint(undefined, { token: safeCopyToken(launchToken) || "x", renderPage: renderPdfPagePng })
         } else if (process.platform === "win32") {
             // our own connector: the package's Windows connector breaks on quotes in notes, loses non-ANSI text and plays ActivePresentation
             currentSlideshow = new WinPowerPoint()
@@ -484,6 +524,29 @@ async function initPresentation(path: string, program = "powerpoint") {
         starting = false
         sendClearedState()
         return
+    }
+
+    // macOS: PowerPoint chose its own display, the show goes to the target output's display now
+    if (pendingPlacement && currentSlideshow.placeShow) {
+        const rect = pendingPlacement
+        pendingPlacement = null
+        try {
+            await currentSlideshow.placeShow(rect)
+        } catch (err) {
+            // never leave a show on the operator's display
+            console.error("PLACE", err)
+            sendToMain(ToMain.ALERT, "The presentation could not be moved to the output's screen: " + String(err))
+            try {
+                await currentSlideshow.stop()
+            } catch {
+                // already stopped
+            }
+            await releaseProjector(handoffOwner)
+            starting = false
+            openedPresentation = ""
+            sendClearedState()
+            return
+        }
     }
 
     // the show runs: the other pictures follow later, after a quiet moment

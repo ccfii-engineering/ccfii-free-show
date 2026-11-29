@@ -128,6 +128,39 @@ describe("findSlideshowWindows", () => {
         expect(find([w("PowerPoint Slide Show - [other (FreeShow abc123)]")], "controller-test.pptx").match).toEqual([])
     })
 
+    describe("real macOS captions (read-only mark as a dash segment)", () => {
+        it("matches the managed copy with a double spaced Read-Only segment and no extension", () => {
+            const win = w("PowerPoint Slide Show - [controller-test (FreeShow tstF1)  -  Read-Only]")
+            const copy = copyBaseName("controller-test.pptx", "tstF1")
+            expect(find([win], "controller-test.pptx").match).toEqual([win])
+            expect(findSlideshowWindows([win], "controller-test.pptx", "PowerPoint", copy).match).toEqual([win])
+            expect(isSavedWindowAllowed(win.name, "controller-test.pptx", "PowerPoint", copy)).toBe(true)
+        })
+
+        it("matches a single spaced mark, an en dash and a localized mark", () => {
+            for (const mark of ["Read-Only", "Schreibgesch\u00fctzt", "Lecture seule", "Solo lectura"]) {
+                for (const dash of ["-", "\u2013"]) {
+                    const win = w(`PowerPoint Slide Show - [controller-test (FreeShow tstF1) ${dash} ${mark}]`)
+                    expect(find([win], "controller-test.pptx").match).toEqual([win])
+                }
+            }
+        })
+
+        it("matches a decomposed (NFD) deck name with a dash in it", () => {
+            const nfd = "Gratitude Changes v1.2 \u2013 Sen\u0303or".normalize("NFD")
+            expect(nfd).not.toBe(nfd.normalize("NFC"))
+            const win = w(`PowerPoint Slide Show - [${nfd} (FreeShow tstF1)  -  Read-Only]`)
+            const file = "Gratitude Changes v1.2 \u2013 Se\u00f1or.pptx"
+            expect(find([win], file).match).toEqual([win])
+            expect(findSlideshowWindows([win], file, "PowerPoint", copyBaseName(file, "tstF1")).match).toEqual([win])
+        })
+
+        it("does not turn another deck's read-only copy into a match", () => {
+            const other = w("PowerPoint Slide Show - [other (FreeShow tstF1)  -  Read-Only]")
+            expect(find([other], "controller-test.pptx").match).toEqual([])
+        })
+    })
+
     describe("real Windows captions", () => {
         const dash = String.fromCharCode(0x2013)
         const senor = "Se" + String.fromCharCode(0xf1) + "or"
