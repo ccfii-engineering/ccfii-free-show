@@ -17,6 +17,12 @@ export function getPresentationApplications() {
     return list
 }
 
+// tell the app there is no live deck, so controls and the Remote stop using old state
+function sendClearedState() {
+    if (stateUpdater) clearTimeout(stateUpdater)
+    sendToMain(ToMain.PRESENTATION_STATE, {})
+}
+
 let alwaysOnTopDisabled: string[] = []
 let starting = false
 export async function startSlideshow(data: { path: string; program: string }) {
@@ -33,6 +39,7 @@ export async function startSlideshow(data: { path: string; program: string }) {
     } catch (err) {
         console.error("START SLIDESHOW", err)
         sendToMain(ToMain.ALERT, String(err))
+        sendClearedState()
     } finally {
         // never stay stuck on any exit path
         starting = false
@@ -77,6 +84,7 @@ function stopSlideshow() {
         currentSlideshow = null
         closing = false
         openedPresentation = ""
+        sendClearedState()
 
         setTimeout(() => {
             alwaysOnTopDisabled.forEach((id) => {
@@ -120,6 +128,7 @@ async function initPresentation(path: string, program = "powerpoint") {
         }
 
         starting = false
+        sendClearedState()
         return
     }
 
@@ -160,6 +169,7 @@ async function initPresentation(path: string, program = "powerpoint") {
         }
 
         starting = false
+        sendClearedState()
         return
     }
 
@@ -173,26 +183,26 @@ async function initPresentation(path: string, program = "powerpoint") {
 // prevent rapid changes
 let navigationTimeout: NodeJS.Timeout | null = null
 const navigationWait = 50
+let navigating = false
+async function navigate(step: (show: Slideshow) => Promise<unknown>) {
+    // set before the await so a second call during it is ignored
+    if (navigating || navigationTimeout) return
+    navigating = true
+
+    try {
+        await step(currentSlideshow!)
+    } finally {
+        navigating = false
+        navigationTimeout = setTimeout(() => {
+            navigationTimeout = null
+        }, navigationWait)
+    }
+}
+
 const presentationActions = {
-    next: async () => {
-        if (navigationTimeout) return
-
-        // no end check: click animations on the last slide still need to advance
-        await currentSlideshow!.next()
-
-        navigationTimeout = setTimeout(() => {
-            navigationTimeout = null
-        }, navigationWait)
-    },
-    previous: async () => {
-        if (navigationTimeout) return
-
-        await currentSlideshow!.prev()
-
-        navigationTimeout = setTimeout(() => {
-            navigationTimeout = null
-        }, navigationWait)
-    },
+    // no end check on next: click animations on the last slide still need to advance
+    next: () => navigate((show) => show.next()),
+    previous: () => navigate((show) => show.prev()),
     // WIP black screen not working
     // black: () => {
     //     if (isPaused) currentSlideshow!.resume()

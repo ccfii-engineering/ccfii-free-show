@@ -5,7 +5,7 @@
     import { translate } from "../../util/helpers"
     import { GetLayout, getNextSlide, nextSlide } from "../../util/output"
     import { send } from "../../util/socket"
-    import { _set, dictionary, outData, outLayout, outputMode, outShow, outSlide } from "../../util/stores"
+    import { _set, dictionary, outData, outLayout, outputMode, outShow, outSlide, pptState } from "../../util/stores"
     import { htmlToPlainText } from "../../../common/util/plainText"
     import Clear from "../show/Clear.svelte"
     import Slide from "../show/Slide.svelte"
@@ -33,7 +33,7 @@
     }
 </script>
 
-{#if $outData?.slide?.type === "ppt"}
+{#if $outData?.slide?.type === "ppt" && $pptState}
     <PptControl />
 {:else if $outShow}
     <div class="slide-container">

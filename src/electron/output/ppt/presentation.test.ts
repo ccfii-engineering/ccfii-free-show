@@ -66,6 +66,42 @@ describe("presentation control", () => {
         expect(h.instances[0].next).toHaveBeenCalledTimes(1)
     })
 
+    it("steps once when two next calls arrive before the first finishes", async () => {
+        const { startSlideshow, presentationControl } = await load()
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint" })
+        let release = () => {}
+        h.instances[0].next.mockImplementation(() => new Promise<void>((resolve) => (release = resolve)))
+
+        const first = presentationControl({ action: "next" })
+        const second = presentationControl({ action: "next" })
+        release()
+        await Promise.all([first, second])
+
+        expect(h.instances[0].next).toHaveBeenCalledTimes(1)
+    })
+
+    it("sends an empty state when the slideshow is stopped", async () => {
+        const { startSlideshow, presentationControl } = await load()
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint" })
+        h.sent.mockClear()
+
+        await presentationControl({ action: "stop" })
+
+        await vi.waitFor(() => expect(h.sent.mock.calls.some((c) => c[1] && Object.keys(c[1]).length === 0)).toBe(true))
+        await presentationControl({ action: "next" })
+        expect(h.instances[0].next).not.toHaveBeenCalled()
+    })
+
+    it("sends an empty state when the app could not be created", async () => {
+        const { startSlideshow } = await load()
+        h.construct = () => {
+            throw new Error("boom")
+        }
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint" })
+
+        expect(h.sent.mock.calls.some((c) => c[1] && Object.keys(c[1]).length === 0)).toBe(true)
+    })
+
     it("sends titles and notes as arrays even when the app reports none", async () => {
         h.info = undefined
         const { startSlideshow } = await load()

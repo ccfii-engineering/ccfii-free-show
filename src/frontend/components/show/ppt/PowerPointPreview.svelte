@@ -42,8 +42,8 @@
 
         if (e.key === " ") {
             e.preventDefault()
-            if (outSlide?.id === show.id) sendMain(Main.PRESENTATION_CONTROL, { action: "next" })
-            else if (!opening) newPresentation()
+            // when the deck is on output, the output shortcuts step it (single path)
+            if (outSlide?.id !== show.id && !opening) newPresentation()
         }
     }
 

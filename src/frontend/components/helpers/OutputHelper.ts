@@ -80,7 +80,7 @@ export class OutputHelper {
     private static play(outputId: string, next: boolean, options: Options) {
         // a running PowerPoint/Keynote session steps its own animations and slides
         const outSlide = this.getOut(outputId).slide
-        if (!options.playNext && outSlide?.type === "ppt" && get(presentationData)?.id === outSlide.id) {
+        if (!options.playNext && outSlide?.type === "ppt" && get(presentationData)?.id === outSlide.id && get(activeShow)?.id === outSlide.id) {
             sendMain(Main.PRESENTATION_CONTROL, { action: next ? "next" : "previous" })
             return
         }

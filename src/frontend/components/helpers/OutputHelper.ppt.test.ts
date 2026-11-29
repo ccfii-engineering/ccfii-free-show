@@ -1,0 +1,48 @@
+import { beforeEach, describe, expect, it, vi } from "vitest"
+
+const mocks = vi.hoisted(() => ({ sendMain: vi.fn(), setOutput: vi.fn(), updateOut: vi.fn(), openProjectItem: vi.fn() }))
+
+vi.mock("../../audio/audioPlayer", () => ({ AudioPlayer: { getAllPlaying: vi.fn(() => []) } }))
+vi.mock("../../IPC/main", () => ({ sendMain: mocks.sendMain }))
+vi.mock("../../utils/shortcuts", () => ({ playFolder: vi.fn(), togglePlayingMedia: vi.fn() }))
+vi.mock("../../utils/language", () => ({ translateText: (key: string) => key }))
+vi.mock("../show/project", () => ({ openProjectItem: mocks.openProjectItem }))
+vi.mock("./output", () => ({ getAllActiveOutputIds: vi.fn(() => []), setOutput: mocks.setOutput }))
+vi.mock("./showActions", () => ({ checkActionTrigger: vi.fn(), getFewestOutputLines: vi.fn(() => 0), getItemWithMostLines: vi.fn(() => 0), playPdf: vi.fn(), updateOut: mocks.updateOut }))
+vi.mock("../actions/actions", () => ({ runActionId: vi.fn() }))
+
+import { setOutputs } from "../../outputState/outputs.svelte"
+import { activeFocus, activeProject, activeShow, focusMode, outLocked, presentationData, projects } from "../../stores"
+import { OutputHelper } from "./OutputHelper"
+
+describe("PowerPoint controller steps through OutputHelper", () => {
+    beforeEach(() => {
+        mocks.sendMain.mockClear()
+        ;(globalThis as any).document = { activeElement: null }
+        setOutputs({ output: { id: "output", name: "Main", enabled: true, active: true, color: "", bounds: { x: 0, y: 0, width: 1, height: 1 }, screen: null, out: { slide: { type: "ppt", id: "deck.pptx", name: "Deck" } } } } as any)
+        projects.set({ project: { name: "Project", shows: [{ id: "deck.pptx", type: "ppt" }] } } as any)
+        activeProject.set("project")
+        activeFocus.set(null as any)
+        focusMode.set(false)
+        outLocked.set(false)
+        presentationData.set({ id: "deck.pptx", stat: { position: 1, slides: 3 }, info: {} })
+        activeShow.set({ id: "deck.pptx", type: "ppt" } as any)
+    })
+
+    it("sends next to the running deck when it is the active item", () => {
+        OutputHelper.advanceOutput("output", " ")
+        expect(mocks.sendMain).toHaveBeenCalledWith("PRESENTATION_CONTROL", { action: "next" })
+    })
+
+    it("does not take over when the deck state was cleared", () => {
+        presentationData.set({})
+        OutputHelper.advanceOutput("output", " ")
+        expect(mocks.sendMain).not.toHaveBeenCalled()
+    })
+
+    it("does not take over when another item is active", () => {
+        activeShow.set({ id: "song", type: "show" } as any)
+        OutputHelper.advanceOutput("output", "ArrowRight")
+        expect(mocks.sendMain).not.toHaveBeenCalled()
+    })
+})
