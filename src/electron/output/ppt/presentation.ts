@@ -151,6 +151,10 @@ let displayShow: Deck | null = null
 let previousDisplay: string | null = null
 let displayChanged = false
 let releasing: Promise<void> | null = null
+// the launch that owns the current handoff: only it (and the session ending calls) may release the projector
+let handoffOwner = -1
+// counts the launches: a poll belongs to the launch that scheduled it and does nothing once another launch began
+let launchSerial = 0
 
 /** Pick the projector, set PowerPoint's monitor and put FreeShow's output behind it. false (after an alert) when it cannot be done. */
 async function takeProjector(show: Deck): Promise<boolean> {
@@ -183,6 +187,7 @@ async function takeProjector(show: Deck): Promise<boolean> {
         }
         displayShow = show
         displayChanged = true
+        handoffOwner = launchSerial
     } catch (err) {
         console.error("DISPLAY", err)
         sendToMain(ToMain.ALERT, "PowerPoint's slideshow screen could not be set: " + String(err))
@@ -203,7 +208,9 @@ async function takeProjector(show: Deck): Promise<boolean> {
 }
 
 /** The show ended, stopped, was cleared or the app quits: FreeShow's outputs go back on top and PowerPoint's monitor is restored. */
-function releaseProjector(): Promise<void> {
+function releaseProjector(owner?: number): Promise<void> {
+    // a poll of an older launch must not release the handoff of the current one
+    if (owner !== undefined && owner !== handoffOwner) return Promise.resolve()
     if (releasing) return releasing
 
     const ids = alwaysOnTopDisabled
@@ -254,6 +261,10 @@ export async function startSlideshow(data: { path: string; program: string; toke
         sendClearedState()
         return
     }
+    launchSerial++
+    // the poll of the previous launch is over: it must not fire into this boot
+    if (stateUpdater) clearTimeout(stateUpdater)
+    stateUpdater = null
     starting = true
     stopQueued = false
     launchOutputId = data.outputId || ""
@@ -644,8 +655,7 @@ async function stopStrayShow(show: Deck, session: number) {
     if (session !== generation) return
     if (loadedPath) await closeCopy(show, "powerpoint", loadedPath)
     if (session !== generation) return
-    if (stateUpdater) clearTimeout(stateUpdater)
-    stateUpdater = setTimeout(updateState, 5000)
+    schedulePoll(5000)
 }
 
 /** The connector died or polls fail while a deck runs: respawn (the next request does it) and attach by path for about 5 s. */
@@ -734,10 +744,15 @@ export async function presentationControl(data: { action: string }) {
         console.error("Could not execute action:", err)
     }
 
-    setTimeout(updateState)
+    const serial = launchSerial
+    setTimeout(() => updateState(serial))
 }
 
 let stateUpdater: NodeJS.Timeout | null = null
+function schedulePoll(ms: number, serial: number = launchSerial) {
+    if (stateUpdater) clearTimeout(stateUpdater)
+    stateUpdater = setTimeout(() => updateState(serial), ms)
+}
 // a stalled poll must not block the next one or a stop
 const pollTimeout = 4000
 function withTimeout<T>(promise: Promise<T>): Promise<T> {
@@ -752,7 +767,9 @@ function withTimeout<T>(promise: Promise<T>): Promise<T> {
 let generation = 0
 const emptyInfo = { titles: [] as string[], notes: [] as string[] }
 let lastInfo: { titles: string[]; notes: string[] } = emptyInfo
-async function updateState() {
+async function updateState(serial: number = launchSerial) {
+    // a poll that another launch began after is not this launch's any more: it does nothing
+    if (serial !== launchSerial) return
     const show = currentSlideshow
     if (!show) return
     if (stateUpdater) clearTimeout(stateUpdater)
@@ -767,23 +784,22 @@ async function updateState() {
         if (session !== generation) return
         // a stat that timed out while a slide export was running is that export's delay, not a dead connector: ask again soon
         if (show.isExporting?.()) {
-            stateUpdater = setTimeout(updateState, 1000)
+            schedulePoll(1000, serial)
             return
         }
         // while PowerPoint is on the projector the controller must work: reconnect first, and only treat the deck as ended when
         // the show cannot be confirmed (then FreeShow's output goes back on top)
         if (displayChanged && (await reconnectShow(show, session))) {
-            if (session === generation) stateUpdater = setTimeout(updateState, 0)
+            if (session === generation) schedulePoll(0, serial)
             return
         }
         if (session !== generation) return
         // the show cannot be confirmed: this session is over for good, FreeShow goes back on top
         sessionState = "ended"
-        void releaseProjector()
+        void releaseProjector(serial)
         // keep polling: a show that is still there is stopped, never published as live again
         publish({})
-        if (stateUpdater) clearTimeout(stateUpdater)
-        stateUpdater = setTimeout(updateState, 5000)
+        schedulePoll(5000, serial)
         return
     }
     if (session !== generation) return
@@ -804,7 +820,7 @@ async function updateState() {
     }
 
     // the show is over (it ended or was left): FreeShow's outputs go back on top and PowerPoint's screen is restored
-    if (stat?.state !== "viewing") void releaseProjector()
+    if (stat?.state !== "viewing") void releaseProjector(serial)
 
     // slide pictures follow the slide that is showing
     if (stat?.state === "viewing" && !stat.ended) {
@@ -828,8 +844,7 @@ async function updateState() {
     }
 
     // update state every once in a while in case presentation window is in focus
-    if (stateUpdater) clearTimeout(stateUpdater)
-    stateUpdater = setTimeout(updateState, 5000)
+    schedulePoll(5000, serial)
 }
 
 // titles and notes are read by index, so they must always be arrays

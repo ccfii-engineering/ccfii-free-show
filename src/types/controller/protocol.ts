@@ -5,7 +5,7 @@ import type { ControllerPresenterSnapshot, ControllerPresenterThumbnailRequest, 
 // Web Control Protocol for Controller (same pattern as ../remote/protocol.ts).
 // The presenter contracts (revisioned snapshot, thumbnails) live in ../remote/control.ts; this file maps them to channels.
 
-export type ControllerActionId = "next" | "previous" | "clear" | "clear_painting"
+export type ControllerActionId = "next" | "previous" | "ppt_next" | "ppt_previous" | "clear" | "clear_painting"
 export interface ControllerActionRequest {
     id: ControllerActionId | (string & {})
 }

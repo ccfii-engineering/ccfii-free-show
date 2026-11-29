@@ -110,6 +110,60 @@ describe("PowerPoint controller steps through OutputHelper", () => {
         expect(mocks.openProjectItem).toHaveBeenCalledWith("project", 0)
     })
 
+    describe("the deck view's own Next and Previous (ppt_next / ppt_previous)", () => {
+        const deckOutput = { id: "output", name: "Main", enabled: true, active: true, color: "", bounds: { x: 0, y: 0, width: 1, height: 1 }, screen: null, out: { slide: { type: "ppt", id: "deck.pptx", name: "Deck", launchToken: "t1" } } }
+
+        beforeEach(() => {
+            mocks.activeIds = ["output"]
+            presentationData.set({ id: "deck.pptx", token: "t1", stat: { state: "viewing", position: 1, slides: 3 }, info: {} })
+            projects.set({
+                project: {
+                    name: "Project",
+                    shows: [
+                        { id: "deck.pptx", type: "ppt" },
+                        { id: "hymn", type: "show" }
+                    ]
+                }
+            } as any)
+            // the operator selected the next hymn to prepare it
+            activeShow.set({ id: "hymn", type: "show", index: 1 } as any)
+            ;(OutputHelper as any).currentActiveShow = { time: 0, show: null }
+            setOutputs({ output: deckOutput } as any)
+        })
+
+        it("steps the live deck once while a hymn is selected, and the projector and the project stay untouched", () => {
+            expect(OutputHelper.stepLiveDeck("next")).toBe(true)
+            expect(OutputHelper.stepLiveDeck("previous")).toBe(true)
+
+            expect(mocks.sendMain.mock.calls).toEqual([
+                ["PRESENTATION_CONTROL", { action: "next" }],
+                ["PRESENTATION_CONTROL", { action: "previous" }]
+            ])
+            expect(mocks.openProjectItem).not.toHaveBeenCalled()
+            expect(mocks.setOutput).not.toHaveBeenCalled()
+        })
+
+        it("does nothing at all when no deck is live: no project fallback", () => {
+            presentationData.set({})
+            expect(OutputHelper.stepLiveDeck("next")).toBe(false)
+
+            // also for a deck of another launch, an editing show and a locked output
+            presentationData.set({ id: "deck.pptx", token: "old", stat: { state: "viewing", position: 1, slides: 3 }, info: {} })
+            expect(OutputHelper.stepLiveDeck("next")).toBe(false)
+            presentationData.set({ id: "deck.pptx", token: "t1", stat: { state: "editing", position: 1, slides: 3 }, info: {} })
+            expect(OutputHelper.stepLiveDeck("next")).toBe(false)
+
+            expect(mocks.sendMain).not.toHaveBeenCalled()
+            expect(mocks.openProjectItem).not.toHaveBeenCalled()
+            expect(mocks.setOutput).not.toHaveBeenCalled()
+        })
+
+        it("the main keyboard Next keeps the existing rule: the selected item decides, so it does not step the deck", () => {
+            OutputHelper.advanceOutputs("next")
+            expect(mocks.sendMain.mock.calls.filter((call) => call[0] === "PRESENTATION_CONTROL")).toEqual([])
+        })
+    })
+
     describe("two active outputs", () => {
         const blank = { id: "other", name: "Second", enabled: true, active: true, color: "", bounds: { x: 0, y: 0, width: 1, height: 1 }, screen: null, out: {} }
         const projector = { id: "output", name: "Main", enabled: true, active: true, color: "", bounds: { x: 0, y: 0, width: 1, height: 1 }, screen: null, out: { slide: { type: "ppt", id: "deck.pptx", name: "Deck" } } }

@@ -939,6 +939,50 @@ describe("slide pictures", () => {
     })
 })
 
+describe("polls belong to their launch", () => {
+    it("the poll of the previous deck that fires during the boot of the next one changes nothing for the next one", async () => {
+        vi.useFakeTimers()
+        try {
+            h.pictures = true
+            const { startSlideshow } = await load()
+            await startSlideshow({ path: "a.pptx", program: "PowerPoint", token: "tA", outputId: "out1" })
+            expect(h.updateValue.mock.calls.filter((c) => c[0].value === false).length).toBe(1)
+
+            // deck B boots (its pre-start exports are held), deck A's poll is still scheduled
+            h.exportGate = new Promise<void>(() => {})
+            const second = startSlideshow({ path: "b.pptx", program: "PowerPoint", token: "tB", outputId: "out1" })
+            await vi.advanceTimersByTimeAsync(10)
+            h.stat = { state: "editing", position: 1, slides: 3 }
+            h.updateValue.mockClear()
+            h.instances.forEach((show) => show.restoreDisplay.mockClear())
+            h.sent.mockClear()
+
+            // A's poll would fire here: it reads "editing" from B's connector and used to release B's handoff and screen
+            await vi.advanceTimersByTimeAsync(7000)
+
+            expect(h.updateValue.mock.calls.some((c) => c[0].value === true)).toBe(false)
+            expect(h.instances.every((show) => show.restoreDisplay.mock.calls.length === 0)).toBe(true)
+            expect(h.sent.mock.calls.some((c) => c[1]?.token === "tA")).toBe(false)
+            void second
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it("a poll scheduled by one launch does nothing once another launch began, and only the owner of the handoff can release it", async () => {
+        const { startSlideshow, presentationControl } = await load()
+        await startSlideshow({ path: "a.pptx", program: "PowerPoint", token: "tA", outputId: "out1" })
+        await startSlideshow({ path: "b.pptx", program: "PowerPoint", token: "tB", outputId: "out1" })
+        h.stat = { state: "viewing", position: 1, slides: 3 }
+        h.sent.mockClear()
+
+        // a step of the new launch polls with the new launch's serial and publishes under its token
+        await presentationControl({ action: "next" })
+        await vi.waitFor(() => expect(h.sent.mock.calls.some((c) => c[1]?.token === "tB" && c[1]?.id === "b.pptx")).toBe(true))
+        expect(h.sent.mock.calls.some((c) => c[1]?.token === "tA")).toBe(false)
+    })
+})
+
 describe("a respawned connector", () => {
     it("that cannot reattach on its first try does not end a live session: the 5 s recovery window decides", async () => {
         vi.useFakeTimers()

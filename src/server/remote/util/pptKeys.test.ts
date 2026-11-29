@@ -55,4 +55,23 @@ describe("PowerPoint view", () => {
         // Main switches on the shared width
         expect(fs.readFileSync("src/server/remote/components/Main.svelte", "utf8")).toContain("TABLET_MIN_WIDTH")
     })
+
+    it("the deck view sends its own ppt_next and ppt_previous, never the generic next_slide", () => {
+        const read = (file: string) => fs.readFileSync(file, "utf8")
+        for (const file of ["src/server/remote/components/pages/PptControl.svelte", "src/server/remote/components/Main.svelte"]) {
+            const text = read(file)
+            expect(text).toContain("API:ppt_next")
+            expect(text).toContain("API:ppt_previous")
+        }
+        // the buttons of the deck view
+        expect(read("src/server/remote/components/pages/PptControl.svelte")).not.toMatch(/API:(next|previous)_slide/)
+        // the Controller maps Next and Previous to the deck's own steps while its state shows a live deck
+        const controller = read("src/server/controller/App.svelte")
+        expect(controller).toContain("ppt_${direction}")
+        expect(controller).toContain("presenterState?.ppt")
+        // the generic API and the main keyboard keep next_slide
+        const api = read("src/frontend/components/actions/api.ts")
+        expect(api).toContain("next_slide: () => OutputHelper.advanceOutputs")
+        expect(api).toContain("ppt_next: () => OutputHelper.stepLiveDeck")
+    })
 })

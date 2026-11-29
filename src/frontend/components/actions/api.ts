@@ -229,6 +229,9 @@ export const API_ACTIONS = {
     // PRESENTATION
     next_slide: () => OutputHelper.advanceOutputs("next"), // BC
     previous_slide: () => OutputHelper.advanceOutputs("previous"), // BC
+    // the PowerPoint deck view: always the live deck, never the project (see OutputHelper.stepLiveDeck)
+    ppt_next: () => OutputHelper.stepLiveDeck("next"),
+    ppt_previous: () => OutputHelper.stepLiveDeck("previous"),
     random_slide: () => randomSlide(),
     index_select_slide: (data: API_slide_index) => selectSlideByIndex(data), // BC
     name_select_slide: (data: API_strval) => selectSlideByName(data.value), // BC

@@ -29,6 +29,27 @@ export class OutputHelper {
         })
     }
 
+    /**
+     * The deck view's own Next and Previous (Remote PowerPoint view, Controller while it shows a live deck, API ppt_next/ppt_previous).
+     * Always steps the live deck, whatever project item is selected meanwhile, and does nothing at all (no project fallback) when
+     * no deck is live. The live deck is the ppt slide of this launch (token checked) on an active output.
+     */
+    static stepLiveDeck(direction: "next" | "previous") {
+        if (get(outLocked)) return false
+
+        const state = get(presentationData)
+        if (!isPptLive(state) || !state.token) return false
+
+        const outputId = getAllActiveOutputIds().find((id) => {
+            const slide = get(outputs)[id]?.out?.slide
+            return slide?.type === "ppt" && slide.id === state.id && slide.launchToken === state.token
+        })
+        if (!outputId) return false
+
+        sendMain(Main.PRESENTATION_CONTROL, { action: direction })
+        return true
+    }
+
     // play next slide or item in project
     // continue from outputted, or play active
     static advanceOutput(outputId: string, triggerKey: string = "", options: { slideLayers?: boolean; playNext?: boolean; repeat?: boolean; holdProject?: boolean } = {}) {

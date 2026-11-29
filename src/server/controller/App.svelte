@@ -145,9 +145,14 @@
         client.send("OUTPUT_FRAME", { outputId })
     }
 
+    // Next and Previous: while the state shows a live PowerPoint deck they are the deck's own steps (never the project item)
+    function stepId(direction: "next" | "previous") {
+        return presenterState?.ppt ? `ppt_${direction}` : direction
+    }
+
     function sendAction(id: string) {
         if (!connected) return
-        client.send("ACTION", { id })
+        client.send("ACTION", { id: id === "next" || id === "previous" ? stepId(id) : id })
 
         if (justCleared) {
             clearTimeout(justCleared)

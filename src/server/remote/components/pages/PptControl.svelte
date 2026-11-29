@@ -9,7 +9,7 @@
     $: images = state && $pptImages && $pptImages.id === state.id && $pptImages.position === state.position ? $pptImages : null
 
     // do not queue a click while offline
-    function go(action: "API:previous_slide" | "API:next_slide" | "API:clear_all") {
+    function go(action: "API:ppt_previous" | "API:ppt_next" | "API:clear_all") {
         if ($isConnected) send(action)
     }
 </script>
@@ -55,8 +55,8 @@
     <button type="button" class="clear" disabled={!$isConnected} on:click={() => go("API:clear_all")}>Clear</button>
 
     <div class="nav">
-        <button type="button" class="prev" disabled={!$isConnected} on:click={() => go("API:previous_slide")}>Previous</button>
-        <button type="button" class="next" disabled={!$isConnected} on:click={() => go("API:next_slide")}>Next</button>
+        <button type="button" class="prev" disabled={!$isConnected} on:click={() => go("API:ppt_previous")}>Previous</button>
+        <button type="button" class="next" disabled={!$isConnected} on:click={() => go("API:ppt_next")}>Next</button>
     </div>
 </div>
 

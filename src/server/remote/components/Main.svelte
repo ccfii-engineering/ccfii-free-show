@@ -72,7 +72,7 @@
                 return
             }
             e.preventDefault()
-            send(action === "next" ? "API:next_slide" : "API:previous_slide")
+            send(action === "next" ? "API:ppt_next" : "API:ppt_previous")
             return
         }
 

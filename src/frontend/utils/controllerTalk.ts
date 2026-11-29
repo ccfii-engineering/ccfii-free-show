@@ -31,6 +31,9 @@ export const receiveCONTROLLER: WebHandlerTable<ControllerProtocol> = {
         const actions = {
             next: () => OutputHelper.advanceOutputs("next"),
             previous: () => OutputHelper.advanceOutputs("previous"),
+            // the deck view of the Controller: the live deck, whatever project item is selected
+            ppt_next: () => OutputHelper.stepLiveDeck("next"),
+            ppt_previous: () => OutputHelper.stepLiveDeck("previous"),
             clear: () => {
                 if (justCleared) {
                     clearTimeout(justCleared)
