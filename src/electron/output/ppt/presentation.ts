@@ -10,7 +10,7 @@ import { compareDeck, readDeckInfo } from "./deckInfo"
 import { safeCopyToken } from "../../../common/presentation/copyName"
 import { MacPowerPoint } from "./macPowerPoint"
 import { cleanupPdfContainer } from "./pdfContainer"
-import { renderPdfPagePng } from "./pdfPageRenderer"
+import { countPdfPages, renderPdfPagePng } from "./pdfPageRenderer"
 import { chooseProjector } from "./projector"
 import { getDisplayStatePath, getProjectorDeps } from "./projectorElectron"
 import { clearDisplayState, recoverDisplay, saveDisplayState } from "./displayRecovery"
@@ -420,7 +420,7 @@ async function initPresentation(path: string, program = "powerpoint") {
 
         if (process.platform === "darwin") {
             // our own connector: the package's Mac connector cannot open decks and plays presentations[0]
-            currentSlideshow = new MacPowerPoint(undefined, { token: safeCopyToken(launchToken) || "x", renderPage: renderPdfPagePng })
+            currentSlideshow = new MacPowerPoint(undefined, { token: safeCopyToken(launchToken) || "x", renderPage: renderPdfPagePng, countPages: countPdfPages })
         } else if (process.platform === "win32") {
             // our own connector: the package's Windows connector breaks on quotes in notes, loses non-ANSI text and plays ActivePresentation
             currentSlideshow = new WinPowerPoint()
@@ -536,11 +536,7 @@ async function initPresentation(path: string, program = "powerpoint") {
             // never leave a show on the operator's display
             console.error("PLACE", err)
             sendToMain(ToMain.ALERT, "The presentation could not be moved to the output's screen: " + String(err))
-            try {
-                await currentSlideshow.stop()
-            } catch {
-                // already stopped
-            }
+            await stopAfterFailedPlacement(currentSlideshow)
             await releaseProjector(handoffOwner)
             starting = false
             openedPresentation = ""
@@ -701,6 +697,30 @@ async function confirmShowGone(show: Deck | null) {
     await sleep(3000)
 }
 
+/**
+ * The show could not be moved to the output's screen, so it must not stay on the operator's: stop it, check with stat that it is gone,
+ * stop once more if not, and tell the operator when it still runs (FreeShow goes back on top after this either way).
+ */
+async function stopAfterFailedPlacement(show: Deck) {
+    const gone = async () => {
+        try {
+            return (await withTimeout(show.stat()))?.state !== "viewing"
+        } catch {
+            // nothing can confirm it
+            return false
+        }
+    }
+    for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+            await withTimeout(show.stop())
+        } catch {
+            // checked below
+        }
+        if (await gone()) return
+    }
+    sendToMain(ToMain.ALERT, "PowerPoint may still be showing; press Esc on the Mac")
+}
+
 /** Best effort: stop a show that should not be running and close our copy. FreeShow stays on top. Checked again in 5 s. */
 let strayAttempts = 0
 async function stopStrayShow(show: Deck, session: number) {
@@ -825,7 +845,7 @@ export async function presentationControl(data: { action: string; token?: string
     }
 
     // the poll for this action belongs to the launch the action was for
-    setTimeout(() => updateState(serial))
+    setTimeout(() => updateState(serial, isStep))
 }
 
 let stateUpdater: NodeJS.Timeout | null = null
@@ -847,7 +867,27 @@ function withTimeout<T>(promise: Promise<T>): Promise<T> {
 let generation = 0
 const emptyInfo = { titles: [] as string[], notes: [] as string[] }
 let lastInfo: { titles: string[]; notes: string[] } = emptyInfo
-async function updateState(serial: number = launchSerial) {
+// a poll that reads 0 (or says it is transitioning) while viewing is inside a transition, not on a slide
+const inTransition = (stat: any) => stat?.state === "viewing" && stat.ended !== true && (stat.transitioning === true || Number(stat.position) === 0)
+
+// The poll right after a step often lands inside a fade: it would keep the previous slide's state until the next poll (5 s). Ask again
+// every 150 ms, at most 2.5 s, until the position is a slide again. Answers that fail or a session that ended end the wait.
+async function settleAfterStep(show: Deck, first: any, session: number, serial: number) {
+    let stat = first
+    const deadline = Date.now() + 2500
+    while (inTransition(stat) && Date.now() < deadline) {
+        await sleep(150)
+        if (session !== generation || serial !== launchSerial) return stat
+        try {
+            stat = (await withTimeout(show.stat())) || {}
+        } catch {
+            return stat
+        }
+    }
+    return stat
+}
+
+async function updateState(serial: number = launchSerial, afterStep = false) {
     // a poll that another launch began after is not this launch's any more: it does nothing
     if (serial !== launchSerial) return
     const show = currentSlideshow
@@ -882,6 +922,7 @@ async function updateState(serial: number = launchSerial) {
         schedulePoll(5000, serial)
         return
     }
+    if (afterStep && inTransition(stat)) stat = await settleAfterStep(show, stat, session, serial)
     if (session !== generation) return
 
     stat = normalizeStat(stat)

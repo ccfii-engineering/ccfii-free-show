@@ -11,6 +11,9 @@ import { requestToMainResult, sendToMain } from "../IPC/main"
 import { closePowerPointRenderer, openPowerPointRenderer, renderPowerPointPage } from "./powerpointRenderer"
 import { POWERPOINT_ARCHIVE_LIMITS, preflightPowerPointArchive } from "./powerpointArchivePreflight"
 import { getDataFolderRoot, sanitizeFileName } from "../utils/files"
+import { runWithRendererLock } from "./pdfRenderScheduler"
+
+export { runWithRendererLock }
 
 export const POWERPOINT_RENDER_RESOLUTION = { maxWidth: 1920, maxHeight: 1080, maxPixels: 1920 * 1080 } as const
 
@@ -33,8 +36,6 @@ export interface RenderImportDependencies {
 
 type ManagedImportResult = { status: "complete"; jobId: string; showName: string; pages: number; source: ImportSource; images: string[] } | Extract<PowerPointImportOutcome, { status: "cancelled" | "renderer-unavailable" | "error" }>
 
-const rendererQueue = { tail: Promise.resolve() }
-
 export function shouldUseRenderedPowerPointImport(id: string, mode?: PowerPointImportMode) {
     return id === "powerpoint" && mode !== "editable"
 }
@@ -51,19 +52,6 @@ function throwIfAborted(signal?: AbortSignal) {
 
 function isAbortError(error: unknown, signal?: AbortSignal) {
     return signal?.aborted || (error instanceof Error && error.name === "AbortError")
-}
-
-export async function runWithRendererLock<T>(signal: AbortSignal | undefined, action: () => Promise<T>): Promise<T> {
-    const previous = rendererQueue.tail
-    let release!: () => void
-    rendererQueue.tail = new Promise<void>((resolve) => (release = resolve))
-    await previous
-    try {
-        throwIfAborted(signal)
-        return await action()
-    } finally {
-        release()
-    }
 }
 
 function toManagedRef(dataRoot: string, filePath: string) {

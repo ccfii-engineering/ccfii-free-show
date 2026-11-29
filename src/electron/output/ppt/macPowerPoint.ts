@@ -26,6 +26,8 @@ export interface MacPowerPointOptions {
     token?: string
     /** render page `pageIndex` (0 based) of the PDF to a PNG, 960 px wide */
     renderPage?: (pdfPath: string, pageIndex: number) => Promise<Buffer>
+    /** the number of pages of the PDF: when it differs from the number of visible slides no picture is shown (a wrong one is worse than none) */
+    countPages?: (pdfPath: string) => Promise<number>
     home?: string
 }
 
@@ -123,6 +125,13 @@ const commands: { [name: string]: string } = {
         const deck = find(argv[0])
         if (!deck) throw new Error("Presentation not loaded")
         return deck.name()`,
+    // the hidden flag of every slide (the PDF export leaves hidden slides out)
+    hidden: `
+        const deck = find(argv[0])
+        if (!deck) throw new Error("Presentation not loaded")
+        const flags = []
+        for (let i = 0; i < deck.slides.length; i++) flags.push(deck.slides[i].slideShowTransition.hidden() === true)
+        return flags`,
     // moves the slide show window of our deck to a rectangle (points, origin top left of the primary display)
     place: `
         let window = null
@@ -148,11 +157,17 @@ function buildScript(name: string) {
     return `${prelude}\nfunction command(argv) { return (function () {${commands[name]}})() }`
 }
 
+// the exported PDF and, per slide (0 based), the 0 based PDF page that shows it (undefined for a hidden slide)
+interface PdfPages {
+    file: string
+    pageOf: (number | undefined)[]
+}
+
 export class MacPowerPoint {
     private target = ""
     private infoCache: any = null
 
-    private pdfPath: Promise<string> | null = null
+    private pdf: Promise<PdfPages> | null = null
     private picturesOff = false
 
     constructor(
@@ -164,7 +179,8 @@ export class MacPowerPoint {
     }
 
     private call(name: string, args: string[] = [], timeout = 4000): Promise<any> {
-        return this.run(["-l", "JavaScript", "-e", buildScript(name), ...args], timeout)
+        // `--` ends the options: an argument that starts with "-" (a deck named "-x.pptx") is never read as an osascript option
+        return this.run(["-l", "JavaScript", "-e", buildScript(name), "--", ...args], timeout)
     }
 
     private run(osascriptArgs: string[], timeout: number): Promise<any> {
@@ -222,17 +238,23 @@ export class MacPowerPoint {
 
     /**
      * Picture `index` (1 based) of the deck. The deck is saved once as a PDF in PowerPoint's container (and the PDF is made again only
-     * when it is gone), the page is rendered by the renderer. Any failure to make or read the PDF ends the pictures ("exports disabled"):
-     * the show and the remote work without them, nothing is shown to the operator.
+     * when it is gone), the page is rendered by the renderer. The PDF leaves out hidden slides, so the page of a slide is its position
+     * among the visible ones and a hidden slide gets no picture. Any failure to make or read the PDF, or a page count that does not
+     * match the visible slides, ends the pictures ("exports disabled"): the show and the remote work without them, nothing is shown
+     * to the operator.
      */
     exportSlide?: (index: number, file: string) => Promise<void> = async (index, file) => {
         if (this.picturesOff) throw "exports disabled"
         try {
-            const pdf = await this.ensurePdf()
-            const png = await this.options.renderPage!(pdf, index - 1)
+            const { file: pdf, pageOf } = await this.ensurePdf()
+            const page = pageOf[index - 1]
+            if (page === undefined) throw "no picture"
+            const png = await this.options.renderPage!(pdf, page)
             await fs.promises.mkdir(path.dirname(file), { recursive: true })
             await fs.promises.writeFile(file, png)
         } catch (err) {
+            // a hidden slide has no picture, the others are not affected
+            if (err === "no picture") throw err
             // the renderer is busy with another PDF job: try again later
             if (String(err).includes("already active")) throw "export cancelled"
             this.picturesOff = true
@@ -241,36 +263,45 @@ export class MacPowerPoint {
         }
     }
 
-    private async ensurePdf(): Promise<string> {
-        if (this.pdfPath) {
-            const known = await this.pdfPath
+    private async ensurePdf(): Promise<PdfPages> {
+        if (this.pdf) {
+            const known = await this.pdf
             try {
-                await fs.promises.access(known)
+                await fs.promises.access(known.file)
                 return known
             } catch {
                 // the PDF is gone: made again below
             }
         }
         const made = this.makePdf()
-        this.pdfPath = made
+        this.pdf = made
         try {
             return await made
         } catch (err) {
-            this.pdfPath = null
+            this.pdf = null
             throw err
         }
     }
 
-    private async makePdf(): Promise<string> {
+    private async makePdf(): Promise<PdfPages> {
         const folder = path.join(getPdfContainerRoot(this.options.home), this.options.token || "x")
         await fs.promises.mkdir(folder, { recursive: true })
         const pdf = path.join(folder, "deck.pdf")
         const name = await this.call("deckName", [this.target], 10000)
         // the name PowerPoint reported (as it compares it) and the output path are argv items, never part of the script text
-        await this.run(["-e", pdfScript, String(name), pdf], 20000)
+        await this.run(["-e", pdfScript, "--", String(name), pdf], 20000)
         // the file must really exist and be readable by us (macOS can protect other apps' data)
         await fs.promises.access(pdf, fs.constants.R_OK)
-        return pdf
+
+        const hidden: boolean[] = await this.call("hidden", [this.target], 20000)
+        const pageOf: (number | undefined)[] = []
+        let visible = 0
+        for (const isHidden of hidden) pageOf.push(isHidden ? undefined : visible++)
+        if (this.options.countPages) {
+            const pages = await this.options.countPages(pdf)
+            if (pages !== visible) throw new Error(`The PDF has ${pages} pages for ${visible} visible slides`)
+        }
+        return { file: pdf, pageOf }
     }
 
     // closing is closeDeck.ts (never saves)

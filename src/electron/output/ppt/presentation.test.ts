@@ -288,6 +288,80 @@ describe("state updates", () => {
         }
     })
 
+    for (const platform of ["win32", "darwin"]) {
+        it(`${platform}: after a step into a fade it asks again every 150 ms and publishes the new slide as soon as the position is not 0`, async () => {
+            vi.useFakeTimers()
+            try {
+                h.platform = platform
+                h.stat = { state: "viewing", position: 2, slides: 4 }
+                const { startSlideshow, presentationControl } = await load()
+                await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
+                const stat = h.instances[0].stat
+                let reads = 0
+                stat.mockImplementation(async () => ({ state: "viewing", slides: 4, position: ++reads <= 4 ? 0 : 3 }))
+                h.sent.mockClear()
+
+                await presentationControl({ action: "next", token: "t1" })
+                await vi.advanceTimersByTimeAsync(100)
+                // still inside the fade: nothing stale is published
+                expect(states()).toEqual([])
+                await vi.advanceTimersByTimeAsync(700)
+
+                expect(reads).toBe(5)
+                expect(states()[0]).toMatchObject({ stat: { position: 3, transitioning: false } })
+                // the normal 5 s cadence resumes after the publish
+                await vi.advanceTimersByTimeAsync(3500)
+                expect(reads).toBe(5)
+                await vi.advanceTimersByTimeAsync(2500)
+                expect(reads).toBe(6)
+            } finally {
+                vi.useRealTimers()
+            }
+        })
+    }
+
+    it("stops asking after 2.5 s when the position stays 0, publishes what it has and goes back to the normal cadence", async () => {
+        vi.useFakeTimers()
+        try {
+            h.stat = { state: "viewing", position: 2, slides: 4 }
+            const { startSlideshow, presentationControl } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
+            const stat = h.instances[0].stat
+            let reads = 0
+            stat.mockImplementation(async () => ({ state: "viewing", slides: 4, position: (reads++, 0) }))
+            h.sent.mockClear()
+
+            await presentationControl({ action: "next", token: "t1" })
+            await vi.advanceTimersByTimeAsync(2800)
+
+            expect(reads).toBeGreaterThanOrEqual(15)
+            expect(reads).toBeLessThanOrEqual(19)
+            expect(states()[0]).toMatchObject({ stat: { position: 2, transitioning: true } })
+            const done = reads
+            await vi.advanceTimersByTimeAsync(1000)
+            expect(reads).toBe(done)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it("a poll that is not after a step does not wait for a transition", async () => {
+        vi.useFakeTimers()
+        try {
+            h.stat = { state: "viewing", position: 2, slides: 4 }
+            const { startSlideshow } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
+            const stat = h.instances[0].stat
+            stat.mockClear()
+            stat.mockResolvedValue({ state: "viewing", slides: 4, position: 0 })
+
+            await vi.advanceTimersByTimeAsync(5000)
+            expect(stat).toHaveBeenCalledTimes(1)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
     it("clears the state when stat() fails and keeps polling, but a show that comes back is stopped, not made live", async () => {
         vi.useFakeTimers()
         try {
@@ -776,6 +850,31 @@ describe("projector placement", () => {
             expect(h.instances[0].stop).toHaveBeenCalled()
             expect(h.sent.mock.calls.some((c) => c[0] === "ALERT" && String(c[1]).includes("moved"))).toBe(true)
             expect(aot(true)).toEqual(["out1"])
+        })
+
+        it("checks that the show stopped after a failed move, stops once more if it did not, and tells the operator before FreeShow comes back", async () => {
+            h.placeError = "Slideshow not playing"
+            h.stopKeepsShowing = true
+            h.stat = { state: "viewing", position: 1, slides: 3 }
+            const { startSlideshow } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+
+            const show = h.instances[0]
+            expect(show.stop).toHaveBeenCalledTimes(2)
+            const alertIndex = h.sent.mock.calls.findIndex((c) => c[0] === "ALERT" && c[1] === "PowerPoint may still be showing; press Esc on the Mac")
+            expect(alertIndex).toBeGreaterThanOrEqual(0)
+            const back = h.updateValue.mock.calls.findIndex((c) => c[0].key === "alwaysOnTop" && c[0].value === true)
+            expect(h.sent.mock.invocationCallOrder[alertIndex]).toBeLessThan(h.updateValue.mock.invocationCallOrder[back])
+            expect(aot(true)).toEqual(["out1"])
+        })
+
+        it("does not alert or stop twice when the first stop worked", async () => {
+            h.placeError = "Slideshow not playing"
+            const { startSlideshow } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+
+            expect(h.instances[0].stop).toHaveBeenCalledTimes(1)
+            expect(h.sent.mock.calls.some((c) => String(c[1]).includes("may still be showing"))).toBe(false)
         })
     })
 

@@ -32,13 +32,28 @@ describe("MacPowerPoint", () => {
         // PowerPoint opens the file itself (the Finder route did not open anything)
         expect(openCall[1][3]).not.toContain("Finder")
         expect(openCall[1][3]).toContain("app().open(Path(target))")
-        expect(openCall[1][4]).toBe(deck)
+        expect(openCall[1][5]).toBe(deck)
         expect(openCall[1][3]).not.toContain("Pastor")
         expect(openCall[2].timeout).toBe(20000)
-        expect(startCall[1][4]).toBe(deck)
+        expect(startCall[1][5]).toBe(deck)
         expect(startCall[1][3]).toContain("find(argv[0])")
         expect(startCall[1][3]).not.toContain("presentations[0]")
         expect(startCall[2]).not.toHaveProperty("shell")
+    })
+
+    it("puts -- before the argv so a deck name that starts with a dash is never an osascript option", async () => {
+        const exec = fakeExec(() => ok("ok"))
+        const mac = new MacPowerPoint(exec)
+        await mac.open("-x (FreeShow t1).pptx")
+        await mac.placeShow({ x: -5, y: 0, width: 10, height: 10 })
+
+        for (const call of exec.mock.calls) {
+            const args: string[] = call[1]
+            expect(args.slice(0, 3)).toEqual(["-l", "JavaScript", "-e"])
+            expect(args[4]).toBe("--")
+        }
+        expect(exec.mock.calls[0][1].slice(5)).toEqual(["-x (FreeShow t1).pptx"])
+        expect(exec.mock.calls[1][1].slice(5)).toEqual(["-x (FreeShow t1).pptx", "-5", "0", "10", "10"])
     })
 
     it("uses a short timeout for steps and reads stat for this deck", async () => {
@@ -52,7 +67,7 @@ describe("MacPowerPoint", () => {
         await mac.prev()
         await mac.stop()
         expect(exec.mock.calls.map((c: any[]) => c[2].timeout)).toEqual([4000, 4000, 4000, 4000])
-        expect(exec.mock.calls[0][1][4]).toBe("/d/Deck (FreeShow a).pptx")
+        expect(exec.mock.calls[0][1][5]).toBe("/d/Deck (FreeShow a).pptx")
     })
 
     it("steps, stats and stops only the slide show window of its own presentation", async () => {
@@ -71,7 +86,7 @@ describe("MacPowerPoint", () => {
             // the window is found by its presentation, never by position
             expect(script).not.toContain("slideShowWindows[0]")
             expect(script).toContain("showWindow")
-            expect(call[1][4]).toBe("/d/Deck (FreeShow a).pptx")
+            expect(call[1][5]).toBe("/d/Deck (FreeShow a).pptx")
         }
         // with no window of our deck the step command reports "not playing"
         expect(exec.mock.calls[0][1][3]).toContain('throw new Error("Slideshow not playing")')
@@ -124,7 +139,7 @@ function fakePowerPoint(model: { presentations: any[] | null; windows: any[] | n
     // a connector whose osascript runs the script text in a sandbox with this model
     const exec = vi.fn((_file: string, args: string[], _options: any, callback: (error: Error | null, stdout?: string) => void) => {
         if (args[0] !== "-l") return callback(null, "")
-        const sandbox = { Application: application, Path: (value: string) => ({ path: value }), delay: () => {}, argv: args.slice(4) }
+        const sandbox = { Application: application, Path: (value: string) => ({ path: value }), delay: () => {}, argv: args.slice(5) }
         callback(null, String(vm.runInNewContext(args[3] + "\nrun(argv)", sandbox)) + "\n")
     }) as any
     return { exec, opened }
@@ -228,7 +243,7 @@ describe("MacPowerPoint against PowerPoint's object model", () => {
 
         await mac.placeShow({ x: 1920, y: -200, width: 2560, height: 1440 })
 
-        expect(exec.mock.calls.at(-1)[1].slice(4)).toEqual([target, "1920", "-200", "2560", "1440"])
+        expect(exec.mock.calls.at(-1)[1].slice(5)).toEqual([target, "1920", "-200", "2560", "1440"])
         expect([window.leftPosition, window.top, window.width, window.height]).toEqual([1920, -200, 2560, 1440])
     })
 })
@@ -246,12 +261,12 @@ describe("MacPowerPoint slide pictures", () => {
     })
 
     // answers deckName as PowerPoint does (decomposed) and writes the PDF when the AppleScript save runs
-    function exporter(writePdf: boolean) {
+    function exporter(writePdf: boolean, hidden: boolean[] = [false, false, false, false]) {
         const calls: string[][] = []
         const exec = vi.fn((_file: string, args: string[], _options: any, callback: (error: Error | null, stdout?: string) => void) => {
             calls.push(args)
-            if (args[0] === "-l") return callback(null, ok(nfd("Se\u00f1or Deck (FreeShow t1).pptx")) + "\n")
-            if (writePdf) fs.writeFileSync(args[3], "%PDF")
+            if (args[0] === "-l") return callback(null, ok(args[3].includes("slideShowTransition.hidden()") ? hidden : nfd("Se\u00f1or Deck (FreeShow t1).pptx")) + "\n")
+            if (writePdf) fs.writeFileSync(args[4], "%PDF")
             callback(null, "")
         }) as any
         return { exec, calls }
@@ -261,7 +276,7 @@ describe("MacPowerPoint slide pictures", () => {
         const base = home()
         const { exec, calls } = exporter(true)
         const renderPage = vi.fn(async () => Buffer.from("PNG"))
-        const mac = new MacPowerPoint(exec, { token: "t1", renderPage, home: base })
+        const mac = new MacPowerPoint(exec, { token: "t1", renderPage, countPages: async () => 4, home: base })
         mac["target"] = "/tmp/freeshow-ppt/Se\u00f1or Deck (FreeShow t1).pptx"
         const out = path.join(base, "images", "slide-2.png")
 
@@ -274,7 +289,7 @@ describe("MacPowerPoint slide pictures", () => {
         const saves = calls.filter((args) => args[0] === "-e")
         expect(saves).toHaveLength(1)
         expect(saves[0][0]).toBe("-e")
-        expect(saves[0].slice(2)).toEqual([nfd("Se\u00f1or Deck (FreeShow t1).pptx"), pdf])
+        expect(saves[0].slice(3)).toEqual([nfd("Se\u00f1or Deck (FreeShow t1).pptx"), pdf])
         // nothing is interpolated into the script
         expect(saves[0][1]).toContain("save (presentation deckName) in (POSIX file outPath) as save as PDF")
         expect(saves[0][1]).not.toContain("Senor")
@@ -289,7 +304,7 @@ describe("MacPowerPoint slide pictures", () => {
     it("makes the PDF again when it is gone", async () => {
         const base = home()
         const { exec, calls } = exporter(true)
-        const mac = new MacPowerPoint(exec, { token: "t1", renderPage: async () => Buffer.from("PNG"), home: base })
+        const mac = new MacPowerPoint(exec, { token: "t1", renderPage: async () => Buffer.from("PNG"), countPages: async () => 4, home: base })
         mac["target"] = "/tmp/freeshow-ppt/Se\u00f1or Deck (FreeShow t1).pptx"
 
         await mac.exportSlide!(1, path.join(base, "i", "slide-1.png"))
@@ -304,7 +319,7 @@ describe("MacPowerPoint slide pictures", () => {
         const info = vi.spyOn(console, "info").mockImplementation(() => {})
         const { exec, calls } = exporter(false)
         const renderPage = vi.fn(async () => Buffer.from("PNG"))
-        const mac = new MacPowerPoint(exec, { token: "t1", renderPage, home: base })
+        const mac = new MacPowerPoint(exec, { token: "t1", renderPage, countPages: async () => 4, home: base })
         mac["target"] = "/tmp/freeshow-ppt/Se\u00f1or Deck (FreeShow t1).pptx"
 
         await expect(mac.exportSlide!(1, path.join(base, "i", "slide-1.png"))).rejects.toBe("exports disabled")
@@ -325,6 +340,7 @@ describe("MacPowerPoint slide pictures", () => {
             renderPage: async () => {
                 throw errors.shift()
             },
+            countPages: async () => 4,
             home: base
         })
         mac["target"] = "/tmp/freeshow-ppt/Se\u00f1or Deck (FreeShow t1).pptx"
@@ -332,6 +348,51 @@ describe("MacPowerPoint slide pictures", () => {
         await expect(mac.exportSlide!(1, path.join(base, "i", "slide-1.png"))).rejects.toBe("export cancelled")
         await expect(mac.exportSlide!(1, path.join(base, "i", "slide-1.png"))).rejects.toBe("exports disabled")
         await expect(mac.exportSlide!(2, path.join(base, "i", "slide-2.png"))).rejects.toBe("exports disabled")
+    })
+
+    it("maps visible slides to PDF pages: a hidden slide gets no picture and does not shift the others", async () => {
+        const base = home()
+        const { exec } = exporter(true, [false, true, false, false])
+        const renderPage = vi.fn(async () => Buffer.from("PNG"))
+        const mac = new MacPowerPoint(exec, { token: "t1", renderPage, countPages: async () => 3, home: base })
+        mac["target"] = "/tmp/freeshow-ppt/Se\u00f1or Deck (FreeShow t1).pptx"
+        const file = (n: number) => path.join(base, "i", `slide-${n}.png`)
+
+        await mac.exportSlide!(1, file(1))
+        await expect(mac.exportSlide!(2, file(2))).rejects.toBe("no picture")
+        await mac.exportSlide!(3, file(3))
+        await mac.exportSlide!(4, file(4))
+
+        expect(renderPage.mock.calls.map((call) => call[1])).toEqual([0, 1, 2])
+        expect(fs.existsSync(file(2))).toBe(false)
+        // a hidden slide does not end the pictures for the others
+        await mac.exportSlide!(1, file(1))
+    })
+
+    it("turns the pictures off when the PDF's page count is not the visible slide count", async () => {
+        const base = home()
+        const info = vi.spyOn(console, "info").mockImplementation(() => {})
+        const { exec } = exporter(true, [false, true, false, false])
+        const renderPage = vi.fn(async () => Buffer.from("PNG"))
+        // PowerPoint kept the hidden slide in the PDF: 4 pages for 3 visible slides
+        const mac = new MacPowerPoint(exec, { token: "t1", renderPage, countPages: async () => 4, home: base })
+        mac["target"] = "/tmp/freeshow-ppt/Se\u00f1or Deck (FreeShow t1).pptx"
+
+        await expect(mac.exportSlide!(1, path.join(base, "i", "slide-1.png"))).rejects.toBe("exports disabled")
+        await expect(mac.exportSlide!(3, path.join(base, "i", "slide-3.png"))).rejects.toBe("exports disabled")
+        expect(renderPage).not.toHaveBeenCalled()
+        expect(info).toHaveBeenCalledTimes(1)
+        expect(String(info.mock.calls[0][1])).toContain("4 pages for 3 visible slides")
+    })
+
+    it("reads the hidden flag of every slide of its own deck through slideShowTransition.hidden()", async () => {
+        const slide = (hidden: boolean) => ({ slideShowTransition: { hidden: () => hidden } })
+        const deck = { ...deckObject(nfd("Se\u00f1or Deck (FreeShow t1).pptx")), slides: Object.assign([slide(false), slide(true), slide(false)], { length: 3 }) }
+        const { exec } = fakePowerPoint({ presentations: [deck], windows: null })
+        const mac = new MacPowerPoint(exec)
+        mac["target"] = "/tmp/freeshow-ppt/Se\u00f1or Deck (FreeShow t1).pptx"
+
+        expect(await mac["call"]("hidden", [mac["target"]])).toEqual([false, true, false])
     })
 
     it("has no pictures without a renderer", () => {
