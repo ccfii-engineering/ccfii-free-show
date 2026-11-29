@@ -140,13 +140,13 @@ function fakePowerPoint(model: { presentations: any[] | null; windows: any[] | n
     // a connector whose osascript runs the script text in a sandbox with this model
     const exec = vi.fn((_file: string, args: string[], _options: any, callback: (error: Error | null, stdout?: string) => void) => {
         if (args[0] !== "-l") return callback(null, "")
-        const sandbox = { Application: application, Path: (value: string) => ({ path: value }), delay: () => {}, argv: args.slice(5) }
+        const sandbox = { Application: application, Path: (value: string) => ({ path: value }), delay: () => {}, console: { log: () => {} }, argv: args.slice(5) }
         callback(null, String(vm.runInNewContext(args[3] + "\nrun(argv)", sandbox)) + "\n")
     }) as any
     return { exec, opened }
 }
 const deckObject = (name: string, folder = "/tmp/freeshow-ppt/", slides = 4) => ({ fullName: () => folder + name, name: () => name, slides: { length: slides } })
-const windowFor = (deck: any, position: number | Error, steps = 2) => ({
+const windowFor = (deck: any, position: number | Error, steps = 2, slideIndex: number | Error | undefined = undefined) => ({
     presentation: deck,
     leftPosition: 0,
     top: 0,
@@ -157,7 +157,14 @@ const windowFor = (deck: any, position: number | Error, steps = 2) => ({
             if (position instanceof Error) throw position
             return position
         },
-        slide: { printSteps: () => steps },
+        slide: {
+            printSteps: () => steps,
+            slideIndex: () => {
+                if (slideIndex instanceof Error) throw slideIndex
+                if (slideIndex === undefined) throw new Error("no slide index")
+                return slideIndex
+            }
+        },
         goToNextSlide: vi.fn(),
         goToPreviousSlide: vi.fn(),
         exitSlideShow: vi.fn()
@@ -193,6 +200,52 @@ describe("MacPowerPoint against PowerPoint's object model", () => {
         expect(window.slideshowView.goToNextSlide).toHaveBeenCalledTimes(1)
         expect(window.slideshowView.goToPreviousSlide).toHaveBeenCalledTimes(1)
         expect(window.slideshowView.exitSlideShow).toHaveBeenCalledTimes(1)
+    })
+
+    it("reads the deck slide (not the position inside a custom show or range) for the position, keeping 0 and the end screen", async () => {
+        const deck = deckObject("Se\u00f1or Deck (FreeShow t1).pptx", "/tmp/freeshow-ppt/", 4)
+        // [show position, slide index, expected reported position]
+        for (const [position, index, expected] of [
+            [1, 3, 3],
+            [2, 4, 4],
+            [0, 3, 0],
+            [5, 3, 5],
+            [new Error("busy"), 3, 0],
+            [2, new Error("no view slide"), 2],
+            [2, 9, 2]
+        ] as const) {
+            const { exec } = fakePowerPoint({ presentations: [deck], windows: [windowFor(deck, position, 2, index)] })
+            const mac = new MacPowerPoint(exec)
+            mac["target"] = target
+            expect(await mac.stat()).toEqual({ state: "viewing", position: expected, slides: 4, steps: 2 })
+        }
+    })
+
+    it("resets the slide show range of its own copy to all slides from slide 1 before it runs the show", async () => {
+        const settings: any = { rangeType: "slide show range named slideshow", startingSlide: 3, endingSlide: 4, slideShowName: "Songs 3-4", showType: "" }
+        const deck = { ...deckObject(nfd("Se\u00f1or Deck (FreeShow t1).pptx")), slideShowSettings: settings }
+        const { exec } = fakePowerPoint({ presentations: [deck], windows: null })
+        const mac = new MacPowerPoint(exec)
+        mac["target"] = target
+        await mac.start()
+
+        expect(settings).toMatchObject({ rangeType: "slide show range show all", startingSlide: 1, endingSlide: 4, slideShowName: "", showType: "slide show type speaker" })
+    })
+
+    it("still runs the show when the range cannot be set", async () => {
+        const settings: any = {}
+        for (const key of ["rangeType", "startingSlide", "endingSlide", "slideShowName"]) {
+            Object.defineProperty(settings, key, {
+                set() {
+                    throw new Error("read only")
+                }
+            })
+        }
+        const deck = { ...deckObject(nfd("Se\u00f1or Deck (FreeShow t1).pptx")), slideShowSettings: settings }
+        const { exec } = fakePowerPoint({ presentations: [deck], windows: null })
+        const mac = new MacPowerPoint(exec)
+        mac["target"] = target
+        await expect(mac.start()).resolves.toBe("ok")
     })
 
     it("never steps the show of another deck", async () => {

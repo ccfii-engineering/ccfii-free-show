@@ -98,6 +98,11 @@ const commands: { [name: string]: string } = {
         const deck = find(argv[0])
         if (!deck) throw new Error("Presentation not loaded")
         const settings = deck.slideShowSettings
+        // our managed copy always plays the WHOLE deck from slide 1 (a custom show or a slide range saved in the deck would make the
+        // show position differ from the deck slide number); the copy is never saved, so this never reaches a file. A failure only logs
+        for (const [key, value] of [["rangeType", "slide show range show all"], ["startingSlide", 1], ["endingSlide", deck.slides.length], ["slideShowName", ""]]) {
+            try { settings[key] = value } catch (e) { console.log("slide show range " + key + ": " + e) }
+        }
         // a plain full screen show (no Presenter View window) when the API allows it
         try { settings.showType = "slide show type speaker" } catch (e) {}
         app().runSlideShow(settings)
@@ -117,6 +122,14 @@ const commands: { [name: string]: string } = {
             let position = 0, steps = null
             const view = window.slideshowView
             try { position = view.currentShowPosition() } catch (e) {}
+            // currentShowPosition counts inside the show (a custom show or range): notes and pictures need the deck slide. 0 (a
+            // transition) and the end screen (past the last slide) stay as they are
+            if (position > 0 && position <= slides) {
+                try {
+                    const index = view.slide.slideIndex()
+                    if (Number.isInteger(index) && index >= 1 && index <= slides) position = index
+                } catch (e) {}
+            }
             try { steps = view.slide.printSteps() } catch (e) {}
             return { state: "viewing", position: position, slides: slides, steps: steps }
         }
