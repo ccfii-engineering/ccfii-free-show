@@ -84,15 +84,19 @@ let launchToken = ""
 // Slide pictures of the live deck: exported one at a time, published with the state (file paths, only the main process reads them)
 let slideImages: SlideImages | null = null
 let lastState: { id: string; stat: any; info: any } | null = null
-function currentImages() {
+function currentImages(stat?: any) {
+    // the end screen has no picture
+    if (stat?.ended) return { current: null, next: null }
     return { current: slideImages?.current() ?? null, next: slideImages?.next() ?? null }
 }
 // a picture was exported: publish the state again with the new paths
 function republishImages() {
-    if (lastState && sessionState === "live") publish({ ...lastState, images: currentImages() })
+    if (lastState && sessionState === "live") publish({ ...lastState, images: currentImages(lastState.stat) })
 }
-function startSlideImages(show: Deck, slides: number, position: number) {
-    if (!show.exportSlide) return
+// Background exports run only 3 s after the last step (the clicker comes first) and only once the show runs.
+let imagesAllowed = false
+function ensureSlideImages(show: Deck, slides: number) {
+    if (!show.exportSlide) return null
     if (!slideImages) {
         const token = launchToken
         slideImages = new SlideImages(
@@ -100,14 +104,31 @@ function startSlideImages(show: Deck, slides: number, position: number) {
             (index, file) => show.exportSlide!(index, file),
             () => {
                 if (token === launchToken) republishImages()
-            }
+            },
+            () => imagesAllowed && Date.now() - lastActivityAt >= 3000
         )
     }
-    // the position first, so the first export is the slide that is showing
-    slideImages.setPosition(position)
     slideImages.setSlides(slides)
+    return slideImages
+}
+function startSlideImages(show: Deck, slides: number, position: number) {
+    // the position first, so the first export is the slide that is showing
+    ensureSlideImages(show, slides)?.setPosition(position)
+}
+/** During boot, before the show starts and nobody waits: the first two slides (the current one and the next) get their pictures. */
+async function primeSlideImages(show: Deck) {
+    if (!show.exportSlide) return
+    let slides = 0
+    try {
+        slides = Number((await withTimeout(show.stat()))?.slides)
+    } catch {
+        return
+    }
+    if (!(slides > 0)) return
+    await ensureSlideImages(show, slides)?.prime([1, 2])
 }
 function stopSlideImages() {
+    imagesAllowed = false
     slideImages?.stop()
     slideImages = null
     lastState = null
@@ -316,6 +337,7 @@ async function initPresentation(path: string, program = "powerpoint") {
     lastKnownPosition = 1
     lastRawPosition = null
     lastStepAt = 0
+    lastActivityAt = 0
     if (currentSlideshow) {
         try {
             await currentSlideshow.stop()
@@ -434,6 +456,9 @@ async function initPresentation(path: string, program = "powerpoint") {
         return
     }
 
+    // the first pictures are made now, while nobody is waiting for the show yet
+    await primeSlideImages(currentSlideshow)
+
     try {
         await currentSlideshow.start()
     } catch (err) {
@@ -448,6 +473,10 @@ async function initPresentation(path: string, program = "powerpoint") {
         sendClearedState()
         return
     }
+
+    // the show runs: the other pictures follow later, after a quiet moment
+    imagesAllowed = true
+    lastActivityAt = Date.now()
 
     // a stop or newer start is waiting: run it now, without polling the old deck first
     if (stopQueued || pendingStart) return
@@ -527,6 +556,8 @@ const navigationWait = 50
 let lastKnownPosition = 1
 let lastRawPosition: number | null = null
 let lastStepAt = 0
+// the last step or show start: background pictures wait 3 s after it
+let lastActivityAt = 0
 
 /**
  * What PowerPoint reports while viewing: the end screen (position slides + 1 or State 5, or a null position) is `ended`, and
@@ -636,6 +667,8 @@ async function navigate(step: (show: Deck) => Promise<unknown>) {
     // set before the await so a second call during it is ignored
     if (navigating || navigationTimeout) return
     navigating = true
+    // the pictures wait for a quiet moment
+    lastActivityAt = Date.now()
 
     try {
         await waitForStablePosition(currentSlideshow!)
@@ -741,6 +774,8 @@ async function updateState() {
         if (sessionState === "booting") sessionState = "live"
     } else if (sessionState === "live") {
         sessionState = "ended"
+        // PowerPoint left the show on its own: its pictures go right away
+        stopSlideImages()
     }
 
     // the show is over (it ended or was left): FreeShow's outputs go back on top and PowerPoint's screen is restored
@@ -754,14 +789,14 @@ async function updateState() {
 
     // go live with the position first: titles and notes can fail (e.g. on Windows a quote in a note breaks the connector's JSON; on macOS the package drops curly quotes and emoji)
     lastState = { id, stat, info: lastInfo }
-    publish({ ...lastState, images: currentImages() })
+    publish({ ...lastState, images: currentImages(stat) })
 
     try {
         const info = normalizeInfo(await withTimeout(show.info()))
         if (session !== generation) return
         lastInfo = info
         lastState = { id, stat, info }
-        publish({ ...lastState, images: currentImages() })
+        publish({ ...lastState, images: currentImages(stat) })
     } catch (err) {
         if (currentSlideshow) console.info("INFO", err)
         if (session !== generation) return

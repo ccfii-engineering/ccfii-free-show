@@ -11,3 +11,8 @@ export function setOutputHandoff(id: string, on: boolean) {
 export function isOutputHandedOff(id: string) {
     return handedOff.has(id)
 }
+
+/** The always on top setting a window gets when it is created or shown: the configured one, but never while the output is handed off. */
+export function outputAlwaysOnTop(id: string, configured?: boolean) {
+    return configured !== false && !handedOff.has(id)
+}

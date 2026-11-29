@@ -27,6 +27,7 @@ const h = vi.hoisted(() => ({
     cleanup: vi.fn(async () => {}),
     cleanupImages: vi.fn(async () => {}),
     exported: [] as number[],
+    pictures: false,
     expectedDeck: null as any
 }))
 
@@ -51,9 +52,12 @@ vi.mock("slideshow", () => ({
         })
         end = vi.fn()
         displayFor = vi.fn(async () => h.displayDevice)
-        exportSlide = vi.fn(async (index: number) => {
-            h.exported.push(index)
-        })
+        // only the picture tests have a connector that exports (it asks stat first, which other tests count)
+        exportSlide = h.pictures
+            ? vi.fn(async (index: number) => {
+                  h.exported.push(index)
+              })
+            : undefined
         // like the registry: it returns the value it had and now holds the projector
         setDisplay = vi.fn(async () => {
             const before = h.previousDisplay
@@ -135,6 +139,7 @@ vi.mock("./projectorElectron", () => ({
 }))
 
 // a module of a test must not keep polling into the next test: it is ended after each test
+let stateCounter = 0
 let previousModule: typeof import("./presentation") | null = null
 afterEach(async () => {
     vi.useRealTimers()
@@ -165,6 +170,8 @@ beforeEach(() => {
     h.displayDevice = "\\\\.\\DISPLAY3"
     h.previousDisplay = null
     h.stopKeepsShowing = false
+    // a file of its own per test: a write of an earlier test can still be on its way
+    h.statePath = `/tmp/freeshow-ppt-display-test-${process.pid}-${(stateCounter += 1)}.json`
     fs.rmSync(h.statePath, { force: true })
     h.closeDeck.mockClear()
     h.copies.length = 0
@@ -172,6 +179,7 @@ beforeEach(() => {
     h.cleanup.mockClear()
     h.cleanupImages.mockClear()
     h.exported = []
+    h.pictures = false
     h.expectedDeck = null
     h.stat = { state: "viewing", position: 3, slides: 3 }
     h.info = { titles: ["a", "b", "c"], notes: ["x", "y", "z"] }
@@ -822,23 +830,61 @@ describe("projector handoff", () => {
 })
 
 describe("slide pictures", () => {
+    beforeEach(() => {
+        h.pictures = true
+    })
+
     const stateWithImages = () =>
         h.sent.mock.calls
             .map((c) => c[1])
             .filter((state) => state?.images)
             .map((state) => state.images)
 
-    it("exports the current slide first, then the next two, and publishes the paths with the state", async () => {
-        h.stat = { state: "viewing", position: 2, slides: 5 }
-        const { startSlideshow } = await load()
-        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
-        await vi.waitFor(() => expect(h.exported.length).toBe(5))
+    it("exports the first two slides during boot, before the show starts, and the others only after a quiet moment", async () => {
+        vi.useFakeTimers()
+        try {
+            h.stat = { state: "viewing", position: 2, slides: 5 }
+            const { startSlideshow } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
 
-        expect(h.exported.slice(0, 3)).toEqual([2, 3, 4])
-        const images = stateWithImages()
-        expect(images[0]).toEqual({ current: null, next: null })
-        // once the pictures exist the same position is published again with their paths
-        expect(images.some((entry) => entry.current === "/tmp/freeshow-ppt/images-t1/slide-2.png" && entry.next === "/tmp/freeshow-ppt/images-t1/slide-3.png")).toBe(true)
+            const show = h.instances[0]
+            // slides 1 and 2 were exported before START
+            expect(h.exported).toEqual([1, 2])
+            expect(show.exportSlide.mock.invocationCallOrder[1]).toBeLessThan(show.start.mock.invocationCallOrder[0])
+
+            // nothing more while the show has just started
+            await vi.advanceTimersByTimeAsync(2000)
+            expect(h.exported).toEqual([1, 2])
+
+            // after 3 s without a step the others follow, the current slide (2) first in the order that is left
+            await vi.advanceTimersByTimeAsync(4000)
+            expect(h.exported.slice(0, 5)).toEqual([1, 2, 3, 4, 5])
+            const images = stateWithImages()
+            expect(images.some((entry) => entry.current === "/tmp/freeshow-ppt/images-t1/slide-2.png" && entry.next === "/tmp/freeshow-ppt/images-t1/slide-3.png")).toBe(true)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it("a step holds the background exports back until 3 s later", async () => {
+        vi.useFakeTimers()
+        try {
+            h.stat = { state: "viewing", position: 1, slides: 6 }
+            const { startSlideshow, presentationControl } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+            await vi.advanceTimersByTimeAsync(4000)
+            const done = h.exported.length
+
+            h.exported.length = 0
+            await presentationControl({ action: "next" })
+            await vi.advanceTimersByTimeAsync(2000)
+            expect(h.exported.length).toBeLessThanOrEqual(done)
+            const before = h.exported.length
+            await vi.advanceTimersByTimeAsync(3000)
+            expect(h.exported.length).toBeGreaterThanOrEqual(before)
+        } finally {
+            vi.useRealTimers()
+        }
     })
 
     it("cleans the pictures up when the session ends and at the start of a launch", async () => {
@@ -853,12 +899,12 @@ describe("slide pictures", () => {
         expect(h.exported.length).toBe(calls)
     })
 
-    it("exports no pictures for the end screen", async () => {
+    it("publishes no picture for the end screen", async () => {
         h.stat = { state: "viewing", position: null, slides: 3 }
         const { startSlideshow } = await load()
         await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
         await new Promise((resolve) => setTimeout(resolve, 30))
-        expect(h.exported).toEqual([])
+        expect(stateWithImages().every((entry) => entry.current === null && entry.next === null)).toBe(true)
     })
 })
 

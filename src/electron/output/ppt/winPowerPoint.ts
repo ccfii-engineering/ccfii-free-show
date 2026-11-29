@@ -22,7 +22,8 @@ function spawnPowerShell(): WinProcess {
 const stepTimeout = 4000
 const openTimeout = 20000
 const maxTimeouts = 2
-const exportTimeout = 10000
+// one export is capped at 6 s; a step that waits behind a running export gets that time on top of its own
+const exportTimeout = 6000
 const exportGap = 150
 
 type Pending = { resolve: (value: any) => void; reject: (reason: any) => void; timer: NodeJS.Timeout }
@@ -139,6 +140,7 @@ export class WinPowerPoint {
             }
 
             const id = this.nextId++
+            const deadline = timeout + (this.exportRunning && cmd !== "export" ? exportTimeout : 0)
             const timer = setTimeout(() => {
                 if (!this.pending.delete(id)) return
                 reject("presentation app did not answer")
@@ -154,7 +156,7 @@ export class WinPowerPoint {
                         // already gone
                     }
                 }
-            }, timeout)
+            }, deadline)
             this.pending.set(id, { resolve, reject, timer })
             child.stdin.write(JSON.stringify({ id, cmd, args }) + "\n", "utf8")
         })
@@ -171,13 +173,21 @@ export class WinPowerPoint {
     start() {
         return this.call("start", [this.target], openTimeout)
     }
+    // a step cancels the exports that are still queued, but not the one that is running
+    private cancelQueuedExports() {
+        this.exportQueue.splice(0).forEach((job) => job.reject("export cancelled"))
+    }
+
     next() {
+        this.cancelQueuedExports()
         return this.call("next", [this.target])
     }
     prev() {
+        this.cancelQueuedExports()
         return this.call("previous", [this.target])
     }
     stop() {
+        this.cancelQueuedExports()
         return this.call("stop", [this.target])
     }
     stat() {

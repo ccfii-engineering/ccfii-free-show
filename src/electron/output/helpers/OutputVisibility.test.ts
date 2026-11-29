@@ -18,7 +18,7 @@ vi.mock("../OutputHelper", () => ({
 vi.mock("./OutputBounds", () => ({ OutputBounds: { updateBounds: vi.fn(), disableWindowMoveListener: vi.fn() } }))
 vi.mock("./OutputAlwaysOnTop", () => ({ setOutputAlwaysOnTop: (...args: any[]) => h.setOnTop(...args) }))
 
-import { isOutputHandedOff, setOutputHandoff } from "./OutputHandoff"
+import { isOutputHandedOff, outputAlwaysOnTop, setOutputHandoff } from "./OutputHandoff"
 import { OutputVisibility } from "./OutputVisibility"
 
 const output = { id: "projector", alwaysOnTop: true, bounds: { x: 3840, y: 0, width: 1920, height: 1080 }, boundsLocked: true } as any
@@ -57,5 +57,18 @@ describe("output visibility during a PowerPoint handoff", () => {
         setOutputHandoff("projector", false)
         OutputVisibility.toggleOutput(output, true, true)
         expect(h.setOnTop).toHaveBeenCalledWith(h.window, true)
+    })
+
+    it("a window that is recreated during a handoff (for example by a transparency change) is created below the deck", () => {
+        // the options the lifecycle gives a new output window
+        expect(outputAlwaysOnTop("projector", true)).toBe(true)
+        setOutputHandoff("projector", true)
+        expect(outputAlwaysOnTop("projector", true)).toBe(false)
+        expect(outputAlwaysOnTop("projector", undefined)).toBe(false)
+        // after the handoff the configured value applies again (and a configured false stays false)
+        setOutputHandoff("projector", false)
+        expect(outputAlwaysOnTop("projector", true)).toBe(true)
+        expect(outputAlwaysOnTop("projector", undefined)).toBe(true)
+        expect(outputAlwaysOnTop("projector", false)).toBe(false)
     })
 })

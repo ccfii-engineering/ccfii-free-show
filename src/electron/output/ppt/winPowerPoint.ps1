@@ -212,11 +212,11 @@ function Invoke-Command-Info($path) {
     return @{ titles = [string[]]$titles.ToArray(); notes = [string[]]$notes.ToArray() }
 }
 
-# One slide of OUR presentation as a PNG (the slide's final state, no click animation progress), width 1280 and the height of the
+# One slide of OUR presentation as a PNG (the slide's final state, no click animation progress), width 960 and the height of the
 # slide's own aspect ratio. One slide per request, so no other command waits long.
 function Invoke-Command-Export($path, $index, $outFile) {
     $deck = Get-Deck $path
-    $width = 1280
+    $width = 960
     $height = [int][math]::Round($width * [double]$deck.PageSetup.SlideHeight / [double]$deck.PageSetup.SlideWidth)
     $folder = [System.IO.Path]::GetDirectoryName([string]$outFile)
     if (-not (Test-Path -LiteralPath $folder)) { New-Item -ItemType Directory -Path $folder -Force | Out-Null }

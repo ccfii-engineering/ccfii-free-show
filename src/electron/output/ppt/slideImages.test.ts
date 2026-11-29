@@ -82,6 +82,66 @@ describe("SlideImages", () => {
     })
 })
 
+describe("SlideImages pacing", () => {
+    const settle = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms))
+
+    it("background exports wait until exports are allowed again", async () => {
+        const exported: number[] = []
+        let allowed = false
+        const images = new SlideImages(
+            "/tmp/x/images-a",
+            async (index) => void exported.push(index),
+            () => {},
+            () => allowed,
+            5
+        )
+        images.setSlides(3)
+        await settle()
+        expect(exported).toEqual([])
+
+        allowed = true
+        await settle()
+        expect(exported).toEqual([1, 2, 3])
+    })
+
+    it("primes the given slides at once, without waiting for the quiet time, and does not export them again", async () => {
+        const exported: number[] = []
+        const images = new SlideImages(
+            "/tmp/x/images-a",
+            async (index) => void exported.push(index),
+            () => {},
+            () => false,
+            5
+        )
+        images.setSlides(5)
+        await images.prime([1, 2])
+        expect(exported).toEqual([1, 2])
+        expect(images.current()).toBe(path.join("/tmp/x/images-a", "slide-1.png"))
+        await images.prime([1, 2, 9])
+        expect(exported).toEqual([1, 2])
+    })
+
+    it("a cancelled export is tried again later, a failed one is not", async () => {
+        const attempts: number[] = []
+        const images = new SlideImages(
+            "/tmp/x/images-a",
+            async (index) => {
+                attempts.push(index)
+                if (index === 1 && attempts.filter((a) => a === 1).length === 1) throw "export cancelled"
+                if (index === 2) throw new Error("broken")
+            },
+            () => {},
+            () => true,
+            5
+        )
+        images.setSlides(3)
+        await settle()
+        expect(attempts.filter((a) => a === 1)).toHaveLength(2)
+        expect(attempts.filter((a) => a === 2)).toHaveLength(1)
+        expect(images.current()).toBe(path.join("/tmp/x/images-a", "slide-1.png"))
+    })
+})
+
 describe("reading and cleaning up pictures", () => {
     let root = ""
     beforeAll(() => {

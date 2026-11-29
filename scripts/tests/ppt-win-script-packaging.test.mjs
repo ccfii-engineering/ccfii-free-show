@@ -39,3 +39,9 @@ test("the script finds its own presentation and window, and sets the slideshow s
     // Saved is set before Run, so no "Save your changes?" dialog blocks COM
     assert.ok(text.indexOf("$deck.Saved = -1") < text.indexOf("$settings.Run()"))
 })
+
+test("slide pictures are exported 960 px wide from our own presentation", () => {
+    const text = fs.readFileSync(script, "utf8").replace(/#.*$/gm, "")
+    assert.match(text, /\$width = 960/)
+    assert.match(text, /Slides\.Item\(\[int\]\$index\)\.Export/)
+})

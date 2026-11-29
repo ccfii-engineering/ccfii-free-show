@@ -9,12 +9,12 @@ export type LaunchPhase = "idle" | "booting" | "onAir"
 
 export interface LaunchEffects {
     newToken(): string
-    start(request: { path: string; program: string; token: string }): void
+    /** the first active output: PowerPoint is placed on its display and the ppt slide goes only there */
+    targetOutput(): string
+    start(request: { path: string; program: string; token: string; outputId: string }): void
     stop(): void
-    /** put the ppt slide (carrying the launch token) on the outputs */
-    showSlide(path: string, name: string, token: string): void
-    /** active outputs that now show the ppt slide */
-    targetOutputs(): string[]
+    /** put the ppt slide (carrying the launch token) on the target output only */
+    showSlide(path: string, name: string, token: string, outputId: string): void
     clearBackground(outputId: string): void
     /** forget the presentation data (no live deck) */
     resetState(): void
@@ -37,6 +37,8 @@ export interface PptFrame {
 export interface PptLaunch {
     phase(): LaunchPhase
     path(): string
+    /** the output the deck belongs to (empty when no launch) */
+    target(): string
     /** token of the current launch, empty when idle */
     token(): string
     launch(path: string, program: string, name: string): void
@@ -57,7 +59,7 @@ export function createPptLaunch(fx: LaunchEffects, options: LaunchOptions = {}):
     let path = ""
     let name = ""
     let timer: unknown = null
-    let targets = new Set<string>()
+    let target = ""
     let ready = new Set<string>()
 
     function setPhase(next: LaunchPhase) {
@@ -74,10 +76,10 @@ export function createPptLaunch(fx: LaunchEffects, options: LaunchOptions = {}):
         token = fx.newToken()
         path = nextPath
         name = nextName
-        targets = new Set()
+        target = fx.targetOutput()
         ready = new Set()
         setPhase("booting")
-        fx.start({ path, program, token })
+        fx.start({ path, program, token, outputId: target })
 
         timer = fx.setTimer(() => {
             if (phase !== "booting") return
@@ -117,8 +119,7 @@ export function createPptLaunch(fx: LaunchEffects, options: LaunchOptions = {}):
         if (phase === "booting") {
             // PowerPoint is on the projector now and the audience sees it directly: nothing waits for a captured frame
             stopTimer()
-            fx.showSlide(path, name, token)
-            targets = new Set(fx.targetOutputs())
+            fx.showSlide(path, name, token, target)
             ready = new Set()
             setPhase("onAir")
         }
@@ -129,7 +130,7 @@ export function createPptLaunch(fx: LaunchEffects, options: LaunchOptions = {}):
     // that output drops the old background. It is best effort, a missing frame changes nothing.
     function onFrame(frame: PptFrame) {
         if (phase !== "onAir") return
-        if (frame.token !== token || frame.path !== path || !targets.has(frame.outputId) || ready.has(frame.outputId)) return
+        if (frame.token !== token || frame.path !== path || frame.outputId !== target || ready.has(frame.outputId)) return
 
         ready.add(frame.outputId)
         fx.clearBackground(frame.outputId)
@@ -140,6 +141,7 @@ export function createPptLaunch(fx: LaunchEffects, options: LaunchOptions = {}):
         const before = phase
         stopTimer()
         token = ""
+        target = ""
         setPhase("idle")
         fx.resetState()
         // a deck that is starting or running is stopped: PowerPoint is fullscreen on the projector, and replacing the slide or
@@ -150,6 +152,7 @@ export function createPptLaunch(fx: LaunchEffects, options: LaunchOptions = {}):
     return {
         phase: () => phase,
         path: () => path,
+        target: () => target,
         token: () => token,
         launch,
         onState,
@@ -165,6 +168,9 @@ export function createPptLaunch(fx: LaunchEffects, options: LaunchOptions = {}):
 let active: PptLaunch | null = null
 export function setActivePptLaunch(launch: PptLaunch | null) {
     active = launch
+}
+export function pptLaunchTarget() {
+    return active?.target() || ""
 }
 export function isPptLaunchBooting() {
     return active?.phase() === "booting"
@@ -182,9 +188,10 @@ export function deckNeedsStop(outputShowsPpt: boolean, presentationData: unknown
 }
 
 /**
- * A slide written to these outputs affects the deck only when one of them shows the deck right now (the projector), or a launch is
- * still booting and nothing is on an output yet. A slide for a second screen leaves the deck alone.
+ * A slide written to these outputs affects the deck only when they include the deck's TARGET output (the projector) and the deck is
+ * on it (or a launch is still booting). Lyrics for a second screen leave the deck alone, lyrics for all outputs stop it.
  */
-export function slideAffectsDeck(outputsData: { [id: string]: any }, targetIds: string[], launchBooting: boolean) {
-    return launchBooting || targetIds.some((id) => outputsData?.[id]?.out?.slide?.type === "ppt")
+export function slideAffectsDeck(outputsData: { [id: string]: any }, writtenIds: string[], launchBooting: boolean, targetId: string) {
+    if (!targetId || !writtenIds.includes(targetId)) return false
+    return launchBooting || outputsData?.[targetId]?.out?.slide?.type === "ppt"
 }

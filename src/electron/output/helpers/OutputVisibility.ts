@@ -5,7 +5,7 @@ import { MAIN, OUTPUT } from "../../../types/Channels"
 import type { Output } from "../../../types/Output"
 import { OutputHelper } from "../OutputHelper"
 import { setOutputAlwaysOnTop } from "./OutputAlwaysOnTop"
-import { isOutputHandedOff } from "./OutputHandoff"
+import { isOutputHandedOff, outputAlwaysOnTop } from "./OutputHandoff"
 import { OutputBounds } from "./OutputBounds"
 
 export class OutputVisibility {
@@ -46,7 +46,7 @@ export class OutputVisibility {
         if (state === true && (force || window.isAlwaysOnTop() === false || windowNotCoveringMain)) {
             // handed off to a live PowerPoint deck: stay below it, the restore at the end of the show applies the configured value
             if (isOutputHandedOff(output.id)) this.showWindow(window, false, false)
-            else this.showWindow(window, output.alwaysOnTop !== false)
+            else this.showWindow(window, outputAlwaysOnTop(output.id, output.alwaysOnTop))
 
             OutputHelper.Bounds.updateBounds({ id: output.id, bounds })
             return true

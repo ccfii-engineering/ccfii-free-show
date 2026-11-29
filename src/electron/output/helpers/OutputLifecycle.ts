@@ -11,6 +11,7 @@ import { wait } from "../../utils/helpers"
 import { outputOptions } from "../../utils/windowOptions"
 import { OutputHelper } from "../OutputHelper"
 import { setOutputAlwaysOnTop } from "./OutputAlwaysOnTop"
+import { outputAlwaysOnTop } from "./OutputHandoff"
 import { OutputVisibility } from "./OutputVisibility"
 
 export class OutputLifecycle {
@@ -77,7 +78,7 @@ export class OutputLifecycle {
 
         // invisible/capture outputs render DPI-corrected so capturePage() matches the configured resolution
         const renderBounds = OutputHelper.Bounds.getRenderBounds(output, output.bounds)
-        const outputWindow = this.createOutputWindow({ ...renderBounds, alwaysOnTop: output.alwaysOnTop !== false, backgroundColor: output.transparent ? "#00000000" : "#000000" }, id, output.name, output)
+        const outputWindow = this.createOutputWindow({ ...renderBounds, alwaysOnTop: outputAlwaysOnTop(id, output.alwaysOnTop), backgroundColor: output.transparent ? "#00000000" : "#000000" }, id, output.name, output)
         // const previewWindow = this.createPreviewWindow({ ...output.bounds, backgroundColor: "#000000" })
 
         OutputHelper.setOutput(id, { window: outputWindow, invisible: output.invisible, boundsLocked: output.boundsLocked, screen: output.screen, intendedBounds: output.bounds, transparent: output.transparent, webrtcData: output.webrtcData, rtmpData: output.rtmpData })

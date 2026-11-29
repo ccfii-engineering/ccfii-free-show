@@ -26,7 +26,10 @@ export class SlideImages {
     constructor(
         private folder: string,
         private exportSlide: (index: number, file: string) => Promise<void>,
-        private onChange: () => void
+        private onChange: () => void,
+        // background exports wait for this (no step for a while), the first pictures made before the show do not
+        private canExport: () => boolean = () => true,
+        private retryMs = 500
     ) {}
 
     setSlides(count: number) {
@@ -49,9 +52,30 @@ export class SlideImages {
         return this.files.get(this.position + 1) ?? null
     }
 
+    /** Export these slides now (before the show starts, nobody is waiting yet). Failures are skipped. */
+    async prime(indexes: number[]) {
+        for (const index of indexes) {
+            if (this.stopped || index < 1 || index > this.slides || this.files.has(index)) continue
+            await this.exportOne(index)
+        }
+    }
+
     stop() {
         this.stopped = true
         this.files.clear()
+    }
+
+    private async exportOne(index: number) {
+        const file = path.join(this.folder, `slide-${index}.png`)
+        try {
+            await this.exportSlide(index, file)
+            if (this.stopped) return
+            this.files.set(index, file)
+            this.onChange()
+        } catch (err) {
+            // a step cancelled the queued export: it is tried again later. Any other failure: this slide stays without a picture
+            if (err !== "export cancelled") this.failed.add(index)
+        }
     }
 
     private async pump() {
@@ -62,16 +86,12 @@ export class SlideImages {
                 const index = exportOrder(this.position, this.slides).find((slide) => !this.files.has(slide) && !this.failed.has(slide))
                 if (!index) break
 
-                const file = path.join(this.folder, `slide-${index}.png`)
-                try {
-                    await this.exportSlide(index, file)
-                    if (this.stopped) break
-                    this.files.set(index, file)
-                    this.onChange()
-                } catch {
-                    // this slide stays without a picture, the others go on
-                    this.failed.add(index)
+                // a step is happening: the clicker comes first, the pictures wait
+                if (!this.canExport()) {
+                    await new Promise((resolve) => setTimeout(resolve, this.retryMs))
+                    continue
                 }
+                await this.exportOne(index)
             }
         } finally {
             this.running = false

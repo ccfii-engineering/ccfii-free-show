@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { createPptLaunch, deckNeedsStop, slideAffectsDeck } from "./pptLaunch"
 
-function setup(outputs: string[] = ["A"]) {
+function setup(target = "A") {
     let counter = 0
     const timers = new Map<number, { run: () => void; ms: number }>()
     let timerId = 0
@@ -10,7 +10,7 @@ function setup(outputs: string[] = ["A"]) {
         start: vi.fn(),
         stop: vi.fn(),
         showSlide: vi.fn(),
-        targetOutputs: vi.fn(() => outputs),
+        targetOutput: vi.fn(() => target),
         clearBackground: vi.fn(),
         resetState: vi.fn(),
         alert: vi.fn(),
@@ -38,7 +38,7 @@ describe("pptLaunch", () => {
     it("starts booting with a token and leaves the output alone", () => {
         t.launch.launch("deck.pptx", "PowerPoint", "Deck")
         expect(t.launch.phase()).toBe("booting")
-        expect(t.fx.start).toHaveBeenCalledWith({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
+        expect(t.fx.start).toHaveBeenCalledWith({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "A" })
         expect(t.fx.showSlide).not.toHaveBeenCalled()
         expect(t.fx.clearBackground).not.toHaveBeenCalled()
     })
@@ -54,7 +54,7 @@ describe("pptLaunch", () => {
 
         expect(t.launch.onState(state("t1"))).toBe(true)
         expect(t.launch.phase()).toBe("onAir")
-        expect(t.fx.showSlide).toHaveBeenCalledWith("deck.pptx", "Deck", "t1")
+        expect(t.fx.showSlide).toHaveBeenCalledWith("deck.pptx", "Deck", "t1", "A")
         // no frame was needed, and nothing waits for one
         expect(t.fx.alert).not.toHaveBeenCalled()
         t.fire(5000)
@@ -69,8 +69,7 @@ describe("pptLaunch", () => {
         expect(t.launch.onState(cleared("t1"))).toBe(true)
     })
 
-    it("uses a capture frame only as a preview: that output drops its old background once", () => {
-        t = setup(["A", "B"])
+    it("uses a capture frame only as a preview: the target output drops its old background once", () => {
         t.launch.launch("deck.pptx", "PowerPoint", "Deck")
         t.launch.onFrame(frame("A"))
         expect(t.fx.clearBackground).not.toHaveBeenCalled()
@@ -78,6 +77,7 @@ describe("pptLaunch", () => {
         t.launch.onState(state("t1"))
         t.launch.onFrame(frame("A", "stale"))
         t.launch.onFrame(frame("stage-mirror"))
+        t.launch.onFrame(frame("B"))
         t.launch.onFrame(frame("A", "t1", "other.pptx"))
         expect(t.fx.clearBackground).not.toHaveBeenCalled()
 
@@ -85,9 +85,15 @@ describe("pptLaunch", () => {
         t.launch.onFrame(frame("A"))
         expect(t.fx.clearBackground).toHaveBeenCalledTimes(1)
         expect(t.fx.clearBackground).toHaveBeenCalledWith("A")
+    })
 
-        t.launch.onFrame(frame("B"))
-        expect(t.fx.clearBackground).toHaveBeenCalledWith("B")
+    it("puts the ppt slide only on the target output", () => {
+        t = setup("B")
+        t.launch.launch("deck.pptx", "PowerPoint", "Deck")
+        expect(t.launch.target()).toBe("B")
+        t.launch.onState(state("t1"))
+        expect(t.fx.showSlide).toHaveBeenCalledWith("deck.pptx", "Deck", "t1", "B")
+        expect(t.fx.showSlide).toHaveBeenCalledTimes(1)
     })
 
     it("times out booting: alert, stop, back to idle, and ignore a late live state", () => {
@@ -191,7 +197,7 @@ describe("pptLaunch", () => {
 
         t.launch.launch("deck.pptx", "PowerPoint", "Deck")
         expect(t.launch.phase()).toBe("booting")
-        expect(t.fx.start).toHaveBeenLastCalledWith({ path: "deck.pptx", program: "PowerPoint", token: "t2" })
+        expect(t.fx.start).toHaveBeenLastCalledWith({ path: "deck.pptx", program: "PowerPoint", token: "t2", outputId: "A" })
         expect(t.launch.onState(state("t1"))).toBe(false)
 
         t.launch.onState(state("t2"))
@@ -199,14 +205,19 @@ describe("pptLaunch", () => {
         expect(t.launch.phase()).toBe("onAir")
     })
 
-    it("a slide for a second screen leaves the deck alone, a slide for the projector stops it", () => {
+    it("lyrics for the second of two outputs leave the deck alone, lyrics for both stop it", () => {
         const outputs = { projector: { out: { slide: { type: "ppt", id: "deck.pptx" } } }, second: { out: {} } }
-        expect(slideAffectsDeck(outputs, ["second"], false)).toBe(false)
-        expect(slideAffectsDeck(outputs, ["projector"], false)).toBe(true)
-        expect(slideAffectsDeck(outputs, ["second", "projector"], false)).toBe(true)
-        // every output (the default) includes the projector
-        expect(slideAffectsDeck(outputs, Object.keys(outputs), false)).toBe(true)
-        // a launch that is still booting has nothing on an output yet and is still cancelled
-        expect(slideAffectsDeck(outputs, ["second"], true)).toBe(true)
+        expect(slideAffectsDeck(outputs, ["second"], false, "projector")).toBe(false)
+        expect(slideAffectsDeck(outputs, ["projector"], false, "projector")).toBe(true)
+        expect(slideAffectsDeck(outputs, ["projector", "second"], false, "projector")).toBe(true)
+        // no deck
+        expect(slideAffectsDeck(outputs, ["projector"], false, "")).toBe(false)
+    })
+
+    it("while the launch is booting only a write to the target output cancels it", () => {
+        const outputs = { projector: { out: {} }, second: { out: {} } }
+        expect(slideAffectsDeck(outputs, ["second"], true, "projector")).toBe(false)
+        expect(slideAffectsDeck(outputs, ["projector"], true, "projector")).toBe(true)
+        expect(slideAffectsDeck(outputs, ["projector"], false, "projector")).toBe(false)
     })
 })

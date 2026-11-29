@@ -1,5 +1,5 @@
 import { get } from "svelte/store"
-import { cancelPptLaunch, cancelPptLaunchUnless, isPptLaunchBooting, slideAffectsDeck } from "../show/ppt/pptLaunch"
+import { cancelPptLaunch, cancelPptLaunchUnless, isPptLaunchBooting, pptLaunchTarget, slideAffectsDeck } from "../show/ppt/pptLaunch"
 import { uid } from "uid"
 import { OUTPUT } from "../../../types/Channels"
 import { Main } from "../../../types/IPC/Main"
@@ -135,7 +135,7 @@ export function setOutput(type: string, data: any, toggle = false, outputId = ""
         }
 
         let toggleState = false
-        const deckAffected = type === "slide" && slideAffectsDeck(a, outs, isPptLaunchBooting())
+        const deckAffected = type === "slide" && slideAffectsDeck(a, outs, isPptLaunchBooting(), pptLaunchTarget())
         outs.forEach((id: string, i: number) => {
             const output = a[id]
             if (!output) return

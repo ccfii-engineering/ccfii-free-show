@@ -308,9 +308,9 @@ describe("WinPowerPoint", () => {
             const second = win.exportSlide(2, "b.png")
             expect(processes[0].written.map((request) => request.cmd)).toEqual(["export"])
 
-            // a step does not wait for the queued exports
-            const next = win.next()
-            expect(processes[0].written.map((request) => request.cmd)).toEqual(["export", "next"])
+            // a stat does not wait for the queued exports
+            const next = win.stat()
+            expect(processes[0].written.map((request) => request.cmd)).toEqual(["export", "stat"])
 
             processes[0].reply({ id: processes[0].written[0].id, ok: true, result: {} })
             processes[0].reply({ id: processes[0].written[1].id, ok: true, result: "ok" })
@@ -318,9 +318,53 @@ describe("WinPowerPoint", () => {
             expect(processes[0].written).toHaveLength(2)
 
             await vi.advanceTimersByTimeAsync(200)
-            expect(processes[0].written.map((request) => request.cmd)).toEqual(["export", "next", "export"])
+            expect(processes[0].written.map((request) => request.cmd)).toEqual(["export", "stat", "export"])
             processes[0].reply({ id: processes[0].written[2].id, ok: true, result: {} })
             await second
+        })
+
+        it("a step cancels the exports that are still queued but not the one that is running", async () => {
+            const { win, processes } = setup()
+            const running = win.exportSlide(1, "a.png")
+            const queued = win.exportSlide(2, "b.png")
+            const cancelled = expect(queued).rejects.toBe("export cancelled")
+
+            const next = win.next()
+            await cancelled
+            expect(processes[0].written.map((request) => request.cmd)).toEqual(["export", "next"])
+
+            processes[0].reply({ id: processes[0].written[0].id, ok: true, result: {} })
+            processes[0].reply({ id: processes[0].written[1].id, ok: true, result: "ok" })
+            await Promise.all([running, next])
+        })
+
+        it("gives a step that waits behind a running export extra time, so it does not time out falsely", async () => {
+            const { win, processes } = setup()
+            void win.exportSlide(1, "a.png").catch(() => {})
+            const next = win.next()
+            let settled = false
+            next.then(
+                () => (settled = true),
+                () => (settled = true)
+            )
+
+            // a normal step times out after 4 s, behind an export it gets the export's 6 s on top
+            await vi.advanceTimersByTimeAsync(9000)
+            expect(settled).toBe(false)
+            await vi.advanceTimersByTimeAsync(1500)
+            expect(settled).toBe(true)
+            await expect(next).rejects.toBe("presentation app did not answer")
+            void processes
+        })
+
+        it("caps one export at 6 s", async () => {
+            const { win, processes } = setup()
+            const exported = win.exportSlide(1, "a.png")
+            const rejected = expect(exported).rejects.toBe("presentation app did not answer")
+            await vi.advanceTimersByTimeAsync(5900)
+            expect(processes[0].written).toHaveLength(1)
+            await vi.advanceTimersByTimeAsync(200)
+            await rejected
         })
 
         it("rejects queued exports when the connector ends", async () => {

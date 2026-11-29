@@ -13,18 +13,18 @@ export const pptChoosing = writable(false)
 
 export const pptLaunch = createPptLaunch({
     newToken: () => uid(),
-    // the deck is shown on the display of the first active output (PowerPoint replaces FreeShow there)
-    start: (request) => sendMain(Main.START_SLIDESHOW, { ...request, outputId: getAllActiveOutputIds()[0] }),
+    // the deck belongs to the first active output (PowerPoint replaces FreeShow on its display)
+    targetOutput: () => getAllActiveOutputIds()[0] || "",
+    start: (request) => sendMain(Main.START_SLIDESHOW, request),
     stop: () => sendMain(Main.PRESENTATION_CONTROL, { action: "stop" }),
-    showSlide: (path, name, token) => {
+    showSlide: (path, name, token, outputId) => {
         const data = get(presentationData)
         // keep the screen of the slide that is on air, so a restart does not drop the old capture before the new frame
-        const previous = getAllActiveOutputIds()
-            .map((id) => get(outputs)[id]?.out?.slide)
-            .find((slide) => slide?.type === "ppt" && slide.id === path)
-        setOutput("slide", { type: "ppt", id: path, name, page: (data.stat?.position || 1) - 1, pages: data.stat?.slides, launchToken: token, ...(previous?.screen ? { screen: previous.screen } : {}) })
+        const current = get(outputs)[outputId]?.out?.slide
+        const previous = current?.type === "ppt" && current.id === path ? current : undefined
+        // only the target output gets the slide: other active outputs keep their content
+        setOutput("slide", { type: "ppt", id: path, name, page: (data.stat?.position || 1) - 1, pages: data.stat?.slides, launchToken: token, ...(previous?.screen ? { screen: previous.screen } : {}) }, false, outputId)
     },
-    targetOutputs: () => getAllActiveOutputIds().filter((id) => get(outputs)[id]?.out?.slide?.type === "ppt"),
     clearBackground: (outputId) => clearBackground(outputId),
     resetState: () => presentationData.set({}),
     alert: (message) => {
