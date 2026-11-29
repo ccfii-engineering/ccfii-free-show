@@ -8,7 +8,8 @@ import { cleanupDeckCopies, createDeckCopy } from "./deckCopy"
 import { compareDeck, readDeckInfo } from "./deckInfo"
 import { MacPowerPoint } from "./macPowerPoint"
 import { chooseProjector } from "./projector"
-import { getProjectorDeps } from "./projectorElectron"
+import { getDisplayStatePath, getProjectorDeps } from "./projectorElectron"
+import { clearDisplayState, recoverDisplay, saveDisplayState } from "./displayRecovery"
 import { WinPowerPoint } from "./winPowerPoint"
 import { OutputHelper } from "../OutputHelper"
 import { OutputValues } from "../helpers/OutputValues"
@@ -43,6 +44,18 @@ interface Deck {
 
 // copies left by an earlier session
 void cleanupDeckCopies()
+
+// a crash while a deck changed PowerPoint's slideshow screen: put the user's own setting back (Windows only)
+if (process.platform === "win32") {
+    void recoverDisplay(getDisplayStatePath(), async (original) => {
+        const connector = new WinPowerPoint()
+        try {
+            await connector.restoreDisplay(original)
+        } finally {
+            connector.end()
+        }
+    })
+}
 
 export function getPresentationApplications() {
     const list: string[] = (connectors as any)[os.platform()] || []
@@ -96,7 +109,12 @@ async function takeProjector(show: Deck): Promise<boolean> {
     }
 
     try {
-        previousDisplay = (await show.setDisplay(device)) ?? null
+        const before = (await show.setDisplay(device)) ?? null
+        // the user's own value is saved ONCE per session: a restart (while the first show still runs) would read the projector value
+        if (!displayChanged) {
+            previousDisplay = before
+            void saveDisplayState(getDisplayStatePath(), { original: before })
+        }
         displayShow = show
         displayChanged = true
     } catch (err) {
@@ -132,7 +150,9 @@ function releaseProjector(): Promise<void> {
     releasing = (async () => {
         try {
             await show?.restoreDisplay?.(previous)
+            void clearDisplayState(getDisplayStatePath())
         } catch (err) {
+            // the file stays, the next app start restores it
             console.info("Could not restore the slideshow screen", err)
         } finally {
             releasing = null
@@ -211,7 +231,8 @@ function stopSlideshow() {
     // .done()
 
     async function end() {
-        // FreeShow's outputs go back on top and PowerPoint's slideshow screen is restored while the connector still runs
+        // only when the show is really gone FreeShow's outputs go back on top and PowerPoint's slideshow screen is restored
+        await confirmShowGone(currentSlideshow)
         await releaseProjector()
         try {
             currentSlideshow!.end()
@@ -475,6 +496,50 @@ export function normalizeStat(stat: any) {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
+/**
+ * A failed Stop must not put FreeShow back on top of a show that still runs: ask again (and stop again) until the show is gone
+ * (stat not viewing, closed, or the connector dead). If it is still there, tell the operator, and put the output back anyway after 3 s.
+ */
+async function confirmShowGone(show: Deck | null) {
+    if (!show) return
+    const tries = 3
+    for (let attempt = 0; attempt < tries; attempt++) {
+        let stat: any
+        try {
+            stat = await withTimeout(show.stat())
+        } catch {
+            // the connector is dead or does not answer: there is nothing left to control
+            return
+        }
+        if (stat?.state !== "viewing") return
+        if (attempt < tries - 1) {
+            try {
+                await withTimeout(show.stop())
+            } catch {
+                // asked again below
+            }
+            await sleep(500)
+        }
+    }
+    sendToMain(ToMain.ALERT, "PowerPoint is still on the projector; close it or press Esc on the PC")
+    await sleep(3000)
+}
+
+/** The connector died or polls fail while a deck runs: respawn (the next request does it) and attach by path for about 5 s. */
+async function reconnectShow(show: Deck, session: number) {
+    const deadline = Date.now() + 5000
+    while (Date.now() < deadline) {
+        if (session !== generation) return false
+        try {
+            const stat = await withTimeout(show.stat())
+            return stat?.state === "viewing"
+        } catch {
+            await sleep(1000)
+        }
+    }
+    return false
+}
+
 // A Next or Previous sent during a transition is swallowed by PowerPoint: wait (stat every 150 ms, at most 2.5 s) until the
 // position is not 0 again. Several presses that arrive meanwhile are dropped by `navigating`, so they collapse into one.
 async function waitForStablePosition(show: Deck) {
@@ -574,6 +639,14 @@ async function updateState() {
     } catch (err) {
         if (currentSlideshow) console.info("STAT", err)
         if (session !== generation) return
+        // while PowerPoint is on the projector the controller must work: reconnect first, and only treat the deck as ended when
+        // the show cannot be confirmed (then FreeShow's output goes back on top)
+        if (displayChanged && (await reconnectShow(show, session))) {
+            if (session === generation) stateUpdater = setTimeout(updateState, 0)
+            return
+        }
+        if (session !== generation) return
+        void releaseProjector()
         // the app does not answer: the deck is not live, but keep polling so the state returns when it does
         publish({})
         if (stateUpdater) clearTimeout(stateUpdater)
@@ -625,21 +698,34 @@ export async function shutdownPresentation(immediate = false) {
     if (stateUpdater) clearTimeout(stateUpdater)
     generation++
 
-    // FreeShow's outputs go back on top and PowerPoint's slideshow screen is restored, while the connector still runs
+    const show = currentSlideshow
+
+    // 1. stop the show and close our own copy, within a short time (not on will-quit, there is no time left)
+    if (show && !immediate) {
+        await Promise.race([
+            (async () => {
+                try {
+                    await show.stop()
+                } catch {
+                    // not running
+                }
+                if (loadedPath) await closeCopy(show, "powerpoint", loadedPath)
+            })(),
+            sleep(2500)
+        ])
+    }
+
+    // 2. FreeShow's outputs go back on top and PowerPoint's slideshow screen is restored, while the connector still runs
     const released = releaseProjector()
     if (!immediate) await released
 
-    const show = currentSlideshow
+    // 3. end the connector
     currentSlideshow = null
     if (!show) return
 
     try {
         if (show.dispose) await show.dispose(immediate)
-        else {
-            // macOS has no process of its own: close our copy without saving, but only for a moment
-            if (!immediate && loadedPath) await Promise.race([closeDeck("powerpoint", loadedPath), new Promise((resolve) => setTimeout(resolve, 1500))])
-            show.end()
-        }
+        else show.end()
     } catch (err) {
         console.info("Presentation shutdown", err)
     }

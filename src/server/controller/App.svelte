@@ -213,8 +213,8 @@
     }
 
     function keydown(event: KeyboardEvent) {
-        // a held key must not keep stepping the show
-        if (event.defaultPrevented || event.repeat || isEditingTarget(event.target)) return
+        // a held key must not keep stepping a live PowerPoint deck (ordinary shows keep their old behavior)
+        if (event.defaultPrevented || (event.repeat && presenterState?.ppt) || isEditingTarget(event.target)) return
         const target = event.target as HTMLElement | null
         const nativeActionTarget = target?.closest("button, a[href], [role='button']")
         if (nativeActionTarget && (event.key === " " || event.key === "Enter")) return

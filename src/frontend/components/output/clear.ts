@@ -6,7 +6,7 @@ import { AudioPlayer } from "../../audio/audioPlayer"
 import { sendMain } from "../../IPC/main"
 import { clearPlaybackForOutput } from "../../outputState/playbackStore"
 import { updateOutputs } from "../../outputState/outputs.svelte"
-import { activeEdit, activePage, activePopup, activeStage, contextActive, customMessageCredits, drawSettings, focusMode, lockedOverlays, outLocked, outputCache, outputs, outputSlideCache, overlays, overlayTimers, playingAudio, playingMetronome, selected, slideTimers, topContextActive, videosData, videosTime } from "../../stores"
+import { activeEdit, activePage, activePopup, activeStage, contextActive, customMessageCredits, drawSettings, focusMode, lockedOverlays, outLocked, outputCache, outputs, outputSlideCache, overlays, presentationData, overlayTimers, playingAudio, playingMetronome, selected, slideTimers, topContextActive, videosData, videosTime } from "../../stores"
 import { customActionActivation } from "../actions/actions"
 import { startMetronome } from "../drawer/audio/metronome"
 import { clone } from "../helpers/array"
@@ -14,7 +14,7 @@ import { clearOverlayTimer, clearPlayingVideo, getAllActiveOutputIds, getAllActi
 import { _show } from "../helpers/shows"
 import { getActiveTimelinePlayback } from "../timeline/TimelinePlayback"
 import { updateMappedEntries } from "../../utils/mapStoreEntries"
-import { cancelPptLaunch } from "../show/ppt/pptLaunch"
+import { cancelPptLaunch, deckNeedsStop } from "../show/ppt/pptLaunch"
 import { clearPresentation, isPresentationCleared } from "./presentationState"
 
 export function clearAll(button = false) {
@@ -45,7 +45,8 @@ export function clearAll(button = false) {
     videosTime.update((current) => removeOutputKeys(current, outputIds))
     clearRuntimeTimers(outputIds)
 
-    if (hasPowerPoint) sendMain(Main.PRESENTATION_CONTROL, { action: "stop" })
+    // by what runs: a deck that replaced the output slide (scripture, another show) must still be stopped
+    if (deckNeedsStop(hasPowerPoint, get(presentationData))) sendMain(Main.PRESENTATION_CONTROL, { action: "stop" })
     clearAudio("", { clearPlaylist: true, commonClear: true })
     customMessageCredits.set("")
     customActionActivation("output_changed")

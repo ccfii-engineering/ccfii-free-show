@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { createPptLaunch } from "./pptLaunch"
+import { createPptLaunch, deckNeedsStop } from "./pptLaunch"
 
 function setup(outputs: string[] = ["A"]) {
     let counter = 0
@@ -112,13 +112,32 @@ describe("pptLaunch", () => {
         expect(t.fx.showSlide).not.toHaveBeenCalled()
     })
 
-    it("does not close an on-air deck when the output is cleared by the machine (Clear stops it itself)", () => {
+    it("stops a live deck when something else replaces it on the output (scripture, another show)", () => {
+        t.launch.launch("deck.pptx", "PowerPoint", "Deck")
+        t.launch.onState(state("t1"))
+
+        // setOutput with other content calls cancel, the deck must not stay fullscreen on the projector
+        t.launch.cancelUnless("scripture-id")
+
+        expect(t.fx.stop).toHaveBeenCalledTimes(1)
+        expect(t.fx.resetState).toHaveBeenCalled()
+        expect(t.launch.phase()).toBe("idle")
+    })
+
+    it("stops a live deck on Clear and not twice for a launch that is already idle", () => {
         t.launch.launch("deck.pptx", "PowerPoint", "Deck")
         t.launch.onState(state("t1"))
         t.launch.cancel()
+        t.launch.cancel()
+        expect(t.fx.stop).toHaveBeenCalledTimes(1)
+    })
 
-        expect(t.fx.stop).not.toHaveBeenCalled()
-        expect(t.launch.phase()).toBe("idle")
+    it("Clear All stops by what runs, also after the slide was replaced", () => {
+        const live = { id: "deck.pptx", stat: { state: "viewing", position: 1, slides: 3 } }
+        expect(deckNeedsStop(false, live)).toBe(true)
+        expect(deckNeedsStop(true, {})).toBe(true)
+        expect(deckNeedsStop(false, {})).toBe(false)
+        expect(deckNeedsStop(false, { id: "deck.pptx", stat: { state: "editing" } })).toBe(false)
     })
 
     it("goes idle when the show ends or stops answering, keeps the slide, and takes data back when it answers again", () => {

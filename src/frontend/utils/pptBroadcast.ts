@@ -1,9 +1,10 @@
 import { get } from "svelte/store"
 import { toRemotePptState, type RemotePptState } from "../../common/presentation/pptRemoteState"
 import { REMOTE, STAGE } from "../../types/Channels"
-import { findPptOutput } from "../components/show/ppt/pptOutputs"
+import { getFirstOutput } from "../components/helpers/output"
 import { connections, outputs, presentationData, stageShows } from "../stores"
 import { isRemoteConnectionAuthorized } from "./remoteAccess"
+import { resolveStageOutputId } from "./stageOutput"
 
 // a Stage connection is allowed once it opened a layout (that checks the layout password)
 function isStageConnectionAuthorized(connection: any) {
@@ -23,17 +24,6 @@ export function stageItemKinds(layout: any) {
     return kinds
 }
 
-/** The output a stage layout follows: its own output setting, else the first output (same rule as the Stage OUT reply). */
-export function stageLayoutOutputId(outputsData: { [id: string]: any }, layout: any) {
-    const chosen = layout?.settings?.output
-    if (chosen && outputsData?.[chosen]) return chosen as string
-    return (
-        Object.keys(outputsData || {})
-            .sort()
-            .find((id) => !outputsData[id]?.stageOutput && outputsData[id]?.enabled !== false) || ""
-    )
-}
-
 /**
  * What a stage layout may get of the live deck: nothing unless it follows the output the deck is on and shows slide notes, text or
  * the slide number; the notes only when it has a notes item. A layout on another output never gets another output's notes.
@@ -49,8 +39,11 @@ export function pptStateForStageLayout(state: RemotePptState | null, layout: any
 function stageStateFor(state: RemotePptState | null, connection: any) {
     const layout = get(stageShows)[connection?.active]
     const outputsData = get(outputs)
-    const deckOutputId = state ? findPptOutput(outputsData, state.id)?.outputId || "" : ""
-    return pptStateForStageLayout(state, layout, deckOutputId, stageLayoutOutputId(outputsData, layout))
+    // the same output rule as the Stage renderer, matched by output id
+    const layoutOutputId = resolveStageOutputId(layout, outputsData, getFirstOutput()?.id)
+    const slide = (outputsData[layoutOutputId] as any)?.out?.slide
+    const deckOutputId = state && slide?.type === "ppt" && slide.id === state.id ? layoutOutputId : ""
+    return pptStateForStageLayout(state, layout, deckOutputId, layoutOutputId)
 }
 
 /** Send the PowerPoint state (slide notes!) only to connections that already passed authorization. */

@@ -16,6 +16,7 @@ import { connections } from "./../stores"
 import { translateText } from "./language"
 import { sendPptStateToStageConnection } from "./pptBroadcast"
 import { send } from "./request"
+import { resolveStageOutputId } from "./stageOutput"
 import { arrayToObject, filterObjectArray, sendData, setConnectedState } from "./sendData"
 
 // WIP loading different paths, might cause returned base64 to be different than it should if previous thumbnail finishes after
@@ -130,9 +131,8 @@ export const receiveSTAGE: WebHandlerTable<StageProtocol> = {
         const stageLayout = get(stageShows)[stageId]
         if (!stageLayout) return
 
-        const sourceOutputId = stageLayout.settings?.output
         const outputStores = get(outputs)
-        const outputId = sourceOutputId && outputStores[sourceOutputId] ? sourceOutputId : getFirstOutput()?.id
+        const outputId = resolveStageOutputId(stageLayout, outputStores, getFirstOutput()?.id)
         const output = { ...get(outputs)[outputId], id: outputId }
         if (!output?.out) return
 
@@ -150,9 +150,8 @@ export const receiveSTAGE: WebHandlerTable<StageProtocol> = {
         const stageLayout = get(stageShows)[stageId]
         if (!stageLayout) return
 
-        const sourceOutputId = stageLayout.settings?.output
         const outputStores = get(outputs)
-        const outputId = sourceOutputId && outputStores[sourceOutputId] ? sourceOutputId : getFirstOutput()?.id
+        const outputId = resolveStageOutputId(stageLayout, outputStores, getFirstOutput()?.id)
         const outSlideId = get(outputs)[outputId]?.out?.slide?.id || ""
         const show = get(showsCache)[outSlideId]
         if (!show) return

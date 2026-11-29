@@ -1,4 +1,5 @@
-import { screen } from "electron"
+import { app, screen } from "electron"
+import path from "path"
 import { getMainWindow } from "../.."
 import { OutputHelper } from "../OutputHelper"
 import type { ProjectorDeps } from "./projector"
@@ -12,4 +13,9 @@ export function getProjectorDeps(): ProjectorDeps {
         outputs: OutputHelper.getAllOutputs().map((output) => ({ id: output.id, window: output.window })),
         mainBounds: main && !main.isDestroyed() ? main.getBounds() : null
     }
+}
+
+/** The small file that keeps the user's own slideshow screen setting while a deck changes it (see displayRecovery.ts). */
+export function getDisplayStatePath() {
+    return path.join(app.getPath("userData"), "ppt-display.json")
 }

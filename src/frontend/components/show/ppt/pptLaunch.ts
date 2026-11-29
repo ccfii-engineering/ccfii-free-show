@@ -134,8 +134,9 @@ export function createPptLaunch(fx: LaunchEffects, options: LaunchOptions = {}):
         token = ""
         setPhase("idle")
         fx.resetState()
-        // an on-air deck keeps running like before (clear does not close the app)
-        if (before === "booting") fx.stop()
+        // a deck that is starting or running is stopped: PowerPoint is fullscreen on the projector, and replacing the slide or
+        // clearing the output must not leave it there
+        if (before !== "idle") fx.stop()
     }
 
     return {
@@ -162,4 +163,9 @@ export function cancelPptLaunch() {
 }
 export function cancelPptLaunchUnless(path: string) {
     active?.cancelUnless(path)
+}
+
+/** Clear and Clear all stop a deck by what runs, not by what the output shows: a ppt slide on the output, or a live presentation state. */
+export function deckNeedsStop(outputShowsPpt: boolean, presentationData: unknown) {
+    return outputShowsPpt || isPptLive(presentationData)
 }

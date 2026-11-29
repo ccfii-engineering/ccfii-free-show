@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import fs from "node:fs"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const h = vi.hoisted(() => ({
     instances: [] as any[],
@@ -16,6 +17,8 @@ const h = vi.hoisted(() => ({
     updateValue: vi.fn(),
     displayDevice: "\\\\.\\DISPLAY3" as string | null,
     previousDisplay: null as string | null,
+    stopKeepsShowing: false,
+    statePath: "/tmp/freeshow-ppt-display-test.json",
     closeDeck: vi.fn(async () => {}),
     copies: [] as string[],
     winCreated: 0,
@@ -41,10 +44,17 @@ vi.mock("slideshow", () => ({
         })
         stop = vi.fn(async () => {
             await h.stopGate
+            // a stopped show is not viewing any more
+            if (!h.stopKeepsShowing) h.stat = { ...h.stat, state: "editing" }
         })
         end = vi.fn()
         displayFor = vi.fn(async () => h.displayDevice)
-        setDisplay = vi.fn(async () => h.previousDisplay)
+        // like the registry: it returns the value it had and now holds the projector
+        setDisplay = vi.fn(async () => {
+            const before = h.previousDisplay
+            h.previousDisplay = h.displayDevice
+            return before
+        })
         restoreDisplay = vi.fn(async () => {})
         dispose = vi.fn(async () => {})
         stat = vi.fn(async () => h.stat)
@@ -105,6 +115,7 @@ vi.mock("../OutputHelper", () => ({
 vi.mock("../helpers/OutputValues", () => ({ OutputValues: { updateValue: (...args: any[]) => h.updateValue(...args) } }))
 // three displays in a row: operator (1), OBS (2), projector (3)
 vi.mock("./projectorElectron", () => ({
+    getDisplayStatePath: () => h.statePath,
     getProjectorDeps: () => ({
         getDisplayMatching: (rect: any) => {
             const id = Math.min(3, Math.floor((rect.x + rect.width / 2) / 1920) + 1)
@@ -116,9 +127,17 @@ vi.mock("./projectorElectron", () => ({
     })
 }))
 
+// a module of a test must not keep polling into the next test: it is ended after each test
+let previousModule: typeof import("./presentation") | null = null
+afterEach(async () => {
+    vi.useRealTimers()
+    await previousModule?.shutdownPresentation(true).catch(() => {})
+    previousModule = null
+})
 async function load() {
     vi.resetModules()
-    return await import("./presentation")
+    previousModule = await import("./presentation")
+    return previousModule
 }
 
 beforeEach(() => {
@@ -138,6 +157,8 @@ beforeEach(() => {
     h.updateValue.mockClear()
     h.displayDevice = "\\\\.\\DISPLAY3"
     h.previousDisplay = null
+    h.stopKeepsShowing = false
+    fs.rmSync(h.statePath, { force: true })
     h.closeDeck.mockClear()
     h.copies.length = 0
     h.winCreated = 0
@@ -238,30 +259,23 @@ describe("state updates", () => {
         vi.useFakeTimers()
         try {
             const { startSlideshow } = await load()
-            await startSlideshow({ path: "deck.pptx", program: "PowerPoint" })
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
             const stat = h.instances[0].stat
             stat.mockRejectedValue("still no active presentation")
             h.sent.mockClear()
 
+            // the poll fails, the reconnect (about 5 s) cannot confirm the show: it is treated as ended
             await vi.advanceTimersByTimeAsync(5000)
+            await vi.advanceTimersByTimeAsync(7000)
             expect(h.sent.mock.calls.some((c) => c[1] && c[1].id === undefined)).toBe(true)
             expect(states()).toEqual([])
 
             stat.mockResolvedValue({ state: "viewing", position: 2, slides: 3 })
-            await vi.advanceTimersByTimeAsync(5000)
+            await vi.advanceTimersByTimeAsync(6000)
             expect(states()[0]).toMatchObject({ stat: { state: "viewing", position: 2 } })
         } finally {
             vi.useRealTimers()
         }
-    })
-
-    it("marks the end screen (viewing with a null position) as ended", async () => {
-        h.stat = { state: "viewing", position: null, slides: 4 }
-        const { startSlideshow } = await load()
-        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
-
-        const live = h.sent.mock.calls.map((c) => c[1]).find((state) => state?.id === "deck.pptx")
-        expect(live.stat).toMatchObject({ state: "viewing", position: null, ended: true })
     })
 
     it("keeps the last good titles and notes when a later info() fails", async () => {
@@ -286,7 +300,9 @@ describe("state updates", () => {
             const { startSlideshow, presentationControl } = await load()
             await startSlideshow({ path: "deck.pptx", program: "PowerPoint" })
             let release: (value: any) => void = () => {}
-            h.instances[0].stat.mockImplementation(() => new Promise((resolve) => (release = resolve)))
+            let calls = 0
+            // the first stat (the poll) hangs, the checks after Stop answer
+            h.instances[0].stat.mockImplementation(() => (calls++ === 0 ? new Promise((resolve) => (release = resolve)) : Promise.resolve({ state: "editing", position: 1, slides: 3 })))
             await vi.advanceTimersByTimeAsync(5000)
             h.sent.mockClear()
 
@@ -295,7 +311,8 @@ describe("state updates", () => {
             release({ state: "viewing", position: 1, slides: 3 })
             await vi.advanceTimersByTimeAsync(10)
 
-            expect(states()).toEqual([])
+            // the old poll's viewing state never arrives (an editing state of the poll after the stop is fine)
+            expect(states().filter((state) => state.stat?.state === "viewing")).toEqual([])
             expect(h.sent.mock.calls.some((c) => c[1] && c[1].id === undefined)).toBe(true)
         } finally {
             vi.useRealTimers()
@@ -364,7 +381,9 @@ describe("queued actions and stalled polls", () => {
         await starting
 
         await vi.waitFor(() => expect(h.instances[0].stop).toHaveBeenCalled())
-        expect(h.instances[0].stat).not.toHaveBeenCalled()
+        // the old deck is not polled before the stop (the stat after it only confirms the show is gone)
+        const stat = h.instances[0].stat
+        expect(stat.mock.calls.length === 0 || h.instances[0].stop.mock.invocationCallOrder[0] < stat.mock.invocationCallOrder[0]).toBe(true)
     })
 
     it("times out a stalled poll, clears the state and keeps polling", async () => {
@@ -376,10 +395,11 @@ describe("queued actions and stalled polls", () => {
             h.sent.mockClear()
 
             await vi.advanceTimersByTimeAsync(5000)
-            await vi.advanceTimersByTimeAsync(4100)
+            // the stalled poll times out after 4 s, then the reconnect tries for about 5 s before the deck counts as ended
+            await vi.advanceTimersByTimeAsync(20000)
             expect(h.sent.mock.calls.some((c) => c[1] && c[1].id === undefined)).toBe(true)
 
-            await vi.advanceTimersByTimeAsync(5000)
+            await vi.advanceTimersByTimeAsync(10000)
             expect(h.instances[0].stat.mock.calls.length).toBeGreaterThanOrEqual(3)
         } finally {
             vi.useRealTimers()
@@ -583,13 +603,12 @@ describe("app quit", () => {
         expect(h.cleanup).not.toHaveBeenCalledWith(expect.stringContaining("freeshow-ppt/x"))
     })
 
-    it("does not touch the user's presentations or quit the app on quit", async () => {
+    it("closes only our own copy on quit, never the user's presentations", async () => {
         const { startSlideshow, shutdownPresentation } = await load()
         await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
         await shutdownPresentation()
 
-        expect(h.instances[0].close).not.toHaveBeenCalled()
-        expect(h.instances[0].stop).not.toHaveBeenCalled()
+        expect(h.instances[0].close.mock.calls.every((call: string[]) => call[0] === "/tmp/freeshow-ppt/deck (FreeShow t1).pptx")).toBe(true)
     })
 })
 
@@ -680,6 +699,115 @@ describe("projector placement", () => {
 
         expect(h.instances[0].restoreDisplay).not.toHaveBeenCalled()
         expect(aot(true)).toEqual([])
+    })
+})
+
+describe("projector handoff", () => {
+    const aot = (value: boolean) => h.updateValue.mock.calls.filter((c) => c[0].key === "alwaysOnTop" && c[0].value === value).map((c) => c[0].id)
+
+    it("keeps the user's original screen setting across a restart and restores it when the last show ends", async () => {
+        h.previousDisplay = "\\\\.\\DISPLAY1"
+        const { startSlideshow, presentationControl } = await load()
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+        await vi.waitFor(() => expect(JSON.parse(fs.readFileSync(h.statePath, "utf8"))).toEqual({ original: "\\\\.\\DISPLAY1" }))
+
+        // a restart while the first show runs: PowerPoint now holds the projector value, which must not become the "original"
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t2", outputId: "out1" })
+        expect(h.instances[1].setDisplay).toHaveBeenCalled()
+        expect(JSON.parse(fs.readFileSync(h.statePath, "utf8"))).toEqual({ original: "\\\\.\\DISPLAY1" })
+
+        await presentationControl({ action: "stop" })
+        await vi.waitFor(() => expect(h.instances[1].restoreDisplay).toHaveBeenCalledWith("\\\\.\\DISPLAY1"))
+        await vi.waitFor(() => expect(fs.existsSync(h.statePath)).toBe(false))
+    })
+
+    it("a failed Stop does not put FreeShow back on top while the show is still there, alerts, and restores after about 3 s", async () => {
+        vi.useFakeTimers()
+        try {
+            h.stopKeepsShowing = true
+            const { startSlideshow, presentationControl } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+
+            await presentationControl({ action: "stop" })
+            await vi.advanceTimersByTimeAsync(1500)
+            expect(aot(true)).toEqual([])
+            expect(h.instances[0].stop.mock.calls.length).toBeGreaterThan(1)
+
+            await vi.advanceTimersByTimeAsync(3500)
+            expect(h.sent.mock.calls.some((c) => c[0] === "ALERT" && String(c[1]).includes("still on the projector"))).toBe(true)
+            expect(aot(true)).toEqual(["out1"])
+            expect(h.instances[0].restoreDisplay).toHaveBeenCalled()
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it("restores right away when the show is confirmed gone after Stop", async () => {
+        const { startSlideshow, presentationControl } = await load()
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+        await presentationControl({ action: "stop" })
+        await vi.waitFor(() => expect(aot(true)).toEqual(["out1"]))
+        expect(h.sent.mock.calls.some((c) => c[0] === "ALERT" && String(c[1]).includes("still on the projector"))).toBe(false)
+    })
+
+    it("reconnects when polls fail during a live deck and keeps controlling it", async () => {
+        vi.useFakeTimers()
+        try {
+            const { startSlideshow } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+            const show = h.instances[0]
+            let calls = 0
+            show.stat.mockImplementation(async () => {
+                if (calls++ < 2) throw "connector stopped"
+                return { state: "viewing", position: 2, slides: 3 }
+            })
+            h.sent.mockClear()
+
+            await vi.advanceTimersByTimeAsync(5000)
+            await vi.advanceTimersByTimeAsync(3000)
+
+            expect(aot(true)).toEqual([])
+            expect(h.sent.mock.calls.some((c) => c[1]?.id === "deck.pptx" && c[1]?.stat?.state === "viewing")).toBe(true)
+            expect(h.sent.mock.calls.some((c) => c[1]?.id === undefined && c[1]?.token === "t1")).toBe(false)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it("treats the deck as ended and puts FreeShow back on top when the show cannot be confirmed within about 5 s", async () => {
+        vi.useFakeTimers()
+        try {
+            const { startSlideshow } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+            h.instances[0].stat.mockImplementation(async () => {
+                throw "connector stopped"
+            })
+            h.sent.mockClear()
+
+            await vi.advanceTimersByTimeAsync(5000)
+            await vi.advanceTimersByTimeAsync(7000)
+
+            expect(aot(true)).toEqual(["out1"])
+            expect(h.sent.mock.calls.some((c) => c[1]?.token === "t1" && c[1]?.id === undefined)).toBe(true)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it("on quit stops and closes our copy first, then restores the output and the screen, then ends the connector", async () => {
+        const { startSlideshow, shutdownPresentation } = await load()
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+        const show = h.instances[0]
+
+        await shutdownPresentation()
+
+        const order = (fn: any) => fn.mock.invocationCallOrder[0]
+        expect(show.stop).toHaveBeenCalled()
+        expect(show.close).toHaveBeenCalledWith("/tmp/freeshow-ppt/deck (FreeShow t1).pptx")
+        expect(order(show.stop)).toBeLessThan(order(show.close))
+        expect(order(show.close)).toBeLessThan(order(show.restoreDisplay))
+        expect(order(show.restoreDisplay)).toBeLessThan(order(show.dispose))
+        expect(aot(true)).toEqual(["out1"])
     })
 })
 

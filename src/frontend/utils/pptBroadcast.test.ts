@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+
+const first = vi.hoisted(() => ({ id: "o1" }))
+vi.mock("../components/helpers/output", () => ({ getFirstOutput: () => ({ id: first.id }) }))
 import { setOutputs } from "../outputState/outputs.svelte"
 import { connections, presentationData, remotePassword, stageShows } from "../stores"
+import { resolveStageOutputId } from "./stageOutput"
 import { pptStateForStageLayout, sendPptStateToAuthorized, sendPptStateToStageConnection } from "./pptBroadcast"
 
 const send = vi.fn()
@@ -9,6 +13,7 @@ beforeEach(() => {
     send.mockReset()
     ;(globalThis as any).window = { api: { send } }
     remotePassword.set("secret")
+    first.id = "o1"
     setOutputs({ o1: { id: "o1", enabled: true, out: { slide: { type: "ppt", id: "deck.pptx" } } }, o2: { id: "o2", enabled: true, out: {} } } as never)
     stageShows.set({
         speaker: { name: "Speaker", password: "pw", settings: { output: "o1" }, items: { notes: { type: "slide_notes", enabled: true }, number: { type: "slide_tracker", enabled: true } } },
@@ -83,5 +88,29 @@ describe("PPT_STATE broadcast", () => {
         expect(pptStateForStageLayout(state, notesLayout, "o1", "o2")).toBeNull()
         expect(pptStateForStageLayout(state, { items: { a: { type: "slide_notes", enabled: false } } }, "o1", "o1")).toBeNull()
         expect(pptStateForStageLayout(null, notesLayout, "o1", "o1")).toBeNull()
+    })
+
+    it("resolves a layout's output by id exactly like the Stage renderer, not by sort order", () => {
+        // ids sort one way, names the other: the first output (by name) is "zz", and "aa" comes first by id
+        const outs = { aa: { id: "aa", name: "Z last" }, zz: { id: "zz", name: "A first" } }
+        expect(resolveStageOutputId({ settings: {} }, outs, "zz")).toBe("zz")
+        expect(resolveStageOutputId({ settings: { output: "aa" } }, outs, "zz")).toBe("aa")
+        expect(resolveStageOutputId({ settings: { output: "gone" } }, outs, "zz")).toBe("zz")
+    })
+
+    it("a default layout follows the first output by name: the deck on another output sends it nothing", () => {
+        setOutputs({ aa: { id: "aa", enabled: true, name: "Z last", out: { slide: { type: "ppt", id: "deck.pptx" } } }, zz: { id: "zz", enabled: true, name: "A first", out: {} } } as never)
+        first.id = "zz"
+        stageShows.set({ lobby: { name: "Lobby", settings: {}, items: { notes: { type: "slide_notes", enabled: true } } } } as never)
+        connections.set({ STAGE: { lobby: { active: "lobby" } } } as never)
+
+        sendPptStateToAuthorized()
+        expect(send.mock.calls[0][1].data).toBeNull()
+
+        // the deck on the first output reaches it
+        setOutputs({ aa: { id: "aa", enabled: true, name: "Z last", out: {} }, zz: { id: "zz", enabled: true, name: "A first", out: { slide: { type: "ppt", id: "deck.pptx" } } } } as never)
+        send.mockClear()
+        sendPptStateToAuthorized()
+        expect(send.mock.calls[0][1].data.notes).toBe("private note")
     })
 })
