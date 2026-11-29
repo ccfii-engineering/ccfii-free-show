@@ -53,11 +53,12 @@ function slideTitle(xml: string) {
     return normalizeTitle(title)
 }
 
+// all whitespace and control characters are dropped: a Shift+Enter in a title is a line break in the file and a vertical tab or space
+// in PowerPoint's text, so "Sunday<br/>Service" and "Sunday Service" must be the same title
 export function normalizeTitle(text: string) {
     return String(text || "")
         .normalize("NFC")
-        .replace(/\s+/g, " ")
-        .trim()
+        .replace(/[\s\p{C}]+/gu, "")
         .toLowerCase()
 }
 
@@ -155,19 +156,22 @@ export interface DeckCheck {
     reason?: string
 }
 
-/** The running deck must have the same slide count and, where both sides have titles, mostly the same titles. */
+/**
+ * The running deck must have the same slide count. Titles are only a tie-breaker: the deck fails when MOST of the titles that both
+ * sides have disagree. Empty titles do not count, and a deck without comparable titles passes on the count alone.
+ */
 export function compareDeck(expected: DeckInfo, running: { slides?: number; titles?: unknown }): DeckCheck {
     if (Number(running.slides) !== expected.slides) return { ok: false, reason: `slide count ${running.slides} instead of ${expected.slides}` }
 
     const runningTitles = Array.isArray(running.titles) ? running.titles.map((title) => normalizeTitle(String(title ?? ""))) : []
     let compared = 0
-    let matching = 0
+    let different = 0
     expected.titles.forEach((title, index) => {
         const other = runningTitles[index]
         if (!title || !other) return
         compared++
-        if (title === other) matching++
+        if (title !== other) different++
     })
-    if (compared > 0 && matching / compared < 0.6) return { ok: false, reason: "slide titles differ" }
+    if (compared > 0 && different > compared / 2) return { ok: false, reason: "slide titles differ" }
     return { ok: true }
 }

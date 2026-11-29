@@ -1,6 +1,6 @@
 import os from "os"
-import Slideshow from "slideshow"
-import { getMainWindow, isProd } from "../.."
+import { getMainWindow } from "../.."
+import { isKeynote, KEYNOTE_UNSUPPORTED } from "../../../common/presentation/keynote"
 import { ToMain } from "../../../types/IPC/ToMain"
 import { sendToMain } from "../../IPC/main"
 import { closeDeck } from "./closeDeck"
@@ -11,10 +11,26 @@ import { WinPowerPoint } from "./winPowerPoint"
 import { OutputHelper } from "../OutputHelper"
 import { OutputValues } from "../helpers/OutputValues"
 
-// from "slideshow" - "connector.js"
+// PowerPoint only: Keynote is not supported in Controller mode (see common/presentation/keynote.ts)
 const connectors = {
-    darwin: ["Keynote", "Keynote 5", "Keynote 6", "PowerPoint"], // , "PowerPoint 2011", "PowerPoint 2016"
-    win32: ["PowerPoint"] // , "PowerPoint 2010", "PowerPoint 2013"
+    darwin: ["PowerPoint"],
+    win32: ["PowerPoint"]
+}
+
+// what presentation.ts needs from a connector (winPowerPoint.ts and macPowerPoint.ts)
+interface Deck {
+    stat(): Promise<any>
+    info(): Promise<any>
+    boot(path: string): Promise<any>
+    open(path: string): Promise<any>
+    start(): Promise<any>
+    stop(): Promise<any>
+    next(): Promise<any>
+    prev(): Promise<any>
+    close(path?: string): Promise<any>
+    first(): Promise<any>
+    last(): Promise<any>
+    end(): void
 }
 
 // copies left by an earlier session
@@ -51,9 +67,14 @@ export async function startSlideshow(data: { path: string; program: string; toke
         stopQueued = false
         return
     }
+    launchToken = data.token || ""
+    if (isKeynote(data.program, data.path)) {
+        sendToMain(ToMain.ALERT, KEYNOTE_UNSUPPORTED)
+        sendClearedState()
+        return
+    }
     starting = true
     stopQueued = false
-    launchToken = data.token || ""
 
     try {
         await initPresentation(
@@ -140,7 +161,7 @@ function stopSlideshow() {
     }
 }
 
-let currentSlideshow: Slideshow | null = null
+let currentSlideshow: Deck | null = null
 // the deck the app asked for (the id of the published state) and the managed copy that is loaded in the presentation app
 let openedPresentation = ""
 let loadedPath = ""
@@ -170,18 +191,14 @@ async function initPresentation(path: string, program = "powerpoint") {
             // already ended
         }
 
-        if (process.platform === "darwin" && program === "powerpoint") {
+        if (process.platform === "darwin") {
             // our own connector: the package's Mac connector cannot open decks and plays presentations[0]
-            currentSlideshow = new MacPowerPoint() as unknown as Slideshow
-        } else if (process.platform === "win32" && program === "powerpoint") {
+            currentSlideshow = new MacPowerPoint()
+        } else if (process.platform === "win32") {
             // our own connector: the package's Windows connector breaks on quotes in notes, loses non-ANSI text and plays ActivePresentation
-            currentSlideshow = new WinPowerPoint() as unknown as Slideshow
+            currentSlideshow = new WinPowerPoint()
         } else {
-            currentSlideshow = new Slideshow(program, isProd)
-
-            // Fix encoding to allow non-English characters.
-            ;(currentSlideshow as any).connector.c.stdin.setEncoding("latin1")
-            ;(currentSlideshow as any).connector.c.stdout.setEncoding("latin1")
+            throw new Error("unsupported platform")
         }
     } catch (err) {
         if ((err as Error).message.includes("unsupported platform")) {
@@ -223,13 +240,7 @@ async function initPresentation(path: string, program = "powerpoint") {
     if (loadedPath) {
         const previous = loadedPath
         loadedPath = ""
-        try {
-            // macOS: our own close that never saves. Elsewhere the package close is fine, it is our copy.
-            if (process.platform === "darwin") await closeDeck(program, previous)
-            else await (currentSlideshow as any).close(previous)
-        } catch (err) {
-            if (err !== "still no active presentation" && !String(err).includes("No presentation loaded") && err !== "application still not running") console.error("CLOSE", err)
-        }
+        await closeCopy(currentSlideshow, program, previous)
     }
 
     try {
@@ -250,6 +261,18 @@ async function initPresentation(path: string, program = "powerpoint") {
     }
     loadedPath = copyPath
     void cleanupDeckCopies(copyPath)
+
+    // Clear (a stop) or a newer launch arrived while the deck was opening: do not start it, or the canceled show appears full screen
+    if (stopQueued || pendingStart) {
+        if (stopQueued) {
+            stopQueued = false
+            loadedPath = ""
+            await closeCopy(currentSlideshow, program, copyPath)
+            starting = false
+            sendClearedState()
+        }
+        return
+    }
 
     openedPresentation = path
 
@@ -292,6 +315,16 @@ async function initPresentation(path: string, program = "powerpoint") {
     await updateState()
 }
 
+// macOS: our own close that never saves. Elsewhere the connector closes the copy it is given (it is our copy, saving does not matter).
+async function closeCopy(show: Deck, program: string, copyPath: string) {
+    try {
+        if (process.platform === "darwin") await closeDeck(program, copyPath)
+        else await show.close(copyPath)
+    } catch (err) {
+        if (err !== "still no active presentation" && !String(err).includes("No presentation loaded") && err !== "application still not running") console.error("CLOSE", err)
+    }
+}
+
 async function verifyDeck(copyPath: string) {
     const show = currentSlideshow
     if (!show) return true
@@ -300,13 +333,23 @@ async function verifyDeck(copyPath: string) {
     // formats that cannot be read (ppt, pps, pot, odp, key) are not verified
     if (!expected) return true
 
-    let stat: any
-    try {
-        stat = await withTimeout(show.stat())
-    } catch {
-        // no answer: the state polling reports it
-        return true
+    // a stat that fails or reports no slides yet is a deck that is still loading: ask again (3 times over 1.5 s) before judging
+    let stat: any = null
+    for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+            const answer = await withTimeout(show.stat())
+            if (Number(answer?.slides) > 0) {
+                stat = answer
+                break
+            }
+        } catch {
+            // transient: try again
+        }
+        if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 500))
     }
+    // no usable answer: the state polling reports it, a deck that cannot be judged is not stopped
+    if (!stat) return true
+
     let titles: unknown = []
     try {
         titles = (await withTimeout(show.info()))?.titles
@@ -323,7 +366,7 @@ async function verifyDeck(copyPath: string) {
 let navigationTimeout: NodeJS.Timeout | null = null
 const navigationWait = 50
 let navigating = false
-async function navigate(step: (show: Slideshow) => Promise<unknown>) {
+async function navigate(step: (show: Deck) => Promise<unknown>) {
     // set before the await so a second call during it is ignored
     if (navigating || navigationTimeout) return
     navigating = true

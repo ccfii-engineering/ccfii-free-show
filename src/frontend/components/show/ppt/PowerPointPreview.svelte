@@ -2,8 +2,9 @@
     import { onDestroy, onMount } from "svelte"
     import { Main } from "../../../../types/IPC/Main"
     import { type ShowRef } from "../../../../types/Projects"
+    import { isKeynote, KEYNOTE_UNSUPPORTED } from "../../../../common/presentation/keynote"
     import { requestMain, sendMain } from "../../../IPC/main"
-    import { activeShow, os, outLocked, outputs, presentationApps, presentationData, special } from "../../../stores"
+    import { activePopup, activeShow, alertMessage, os, outLocked, outputs, presentationApps, presentationData, special } from "../../../stores"
     import { translateText } from "../../../utils/language"
     import Icon from "../../helpers/Icon.svelte"
     import { getFileName, removeExtension } from "../../helpers/media"
@@ -32,7 +33,14 @@
         if ($outLocked) return
 
         retry = false
-        pptLaunch.launch(show.id, $special.presentationApp || "PowerPoint", show.name || removeExtension(getFileName(show.id)))
+
+        const program = $special.presentationApp || "PowerPoint"
+        if (isKeynote(program, show.id)) {
+            alertMessage.set(KEYNOTE_UNSUPPORTED)
+            activePopup.set("alert")
+            return
+        }
+        pptLaunch.launch(show.id, program, show.name || removeExtension(getFileName(show.id)))
 
         setTimeout(() => (opening ? (retry = true) : ""), 8000)
     }

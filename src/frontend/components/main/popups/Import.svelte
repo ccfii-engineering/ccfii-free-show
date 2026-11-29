@@ -68,7 +68,7 @@
         { name: "Editable slides", description: "Formatting may vary; text and objects stay editable.", icon: "txt", click: pptText },
         { name: "PDF", description: "Requires LibreOffice installed.", icon: "pdf", click: libreOfficeConvert },
         { name: "PDF (Online)", description: "Requires network connection, and manual steps.", icon: "pdf", click: onlineConvert },
-        { name: "Controller (PowerPoint/Keynote)", description: "Plays the deck in PowerPoint or Keynote so animations and transitions work. Windows and macOS, needs PowerPoint or Keynote installed.", icon: "powerkey", click: pptController }
+        { name: "Controller (PowerPoint)", description: "Plays the deck in PowerPoint so animations and transitions work. Windows and macOS, needs PowerPoint installed. Keynote is not supported.", icon: "powerkey", click: pptController }
     ]
 
     function pptRendered() {
@@ -88,7 +88,7 @@
         activePopup.set(null)
     }
     function pptController() {
-        sendMain(Main.IMPORT, { channel: "powerkey", format: { name: "PowerPoint/Keynote", extensions: controllerExtensions } })
+        sendMain(Main.IMPORT, { channel: "powerkey", format: { name: "PowerPoint", extensions: controllerExtensions } })
     }
 
     function displayTutorial(format: any) {

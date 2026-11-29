@@ -44,14 +44,18 @@ export class WinPowerPoint {
         this.buffer = ""
         child.stdout.setEncoding("utf8")
         child.stdout.on("data", (chunk: string) => this.receive(child, chunk))
-        child.stderr?.on("data", () => {})
-        const lost = () => {
+        // what the script says on stderr (a script that dies before its first answer) goes into the error
+        let stderr = ""
+        child.stderr?.on("data", (chunk: any) => {
+            stderr = (stderr + String(chunk)).slice(-1000)
+        })
+        const lost = (reason: string) => {
             if (this.child !== child) return
             this.child = null
-            this.rejectAll("presentation app connector stopped")
+            this.rejectAll(reason)
         }
-        child.on("exit", lost)
-        child.on("error", lost)
+        child.on("exit", (code: number | null) => lost(`presentation app connector stopped (exit code ${code ?? "none"})${stderr.trim() ? ": " + stderr.trim() : ""}`))
+        child.on("error", (error: Error) => lost(`presentation app connector could not start: ${error?.message || error}`))
         return child
     }
 

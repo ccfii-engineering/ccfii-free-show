@@ -10,10 +10,22 @@ type Exec = typeof execFile
 
 const prelude = `
 function app() { return Application("Microsoft PowerPoint") }
-function view() {
-    const windows = app().slideShowWindows
-    if (windows.length <= 0) throw new Error("Slideshow not playing")
-    return windows[0].slideshowView
+// the slide show window of OUR presentation (full name or file name), never just the first or frontmost one
+function showWindow(target) {
+    const name = target.split("/").pop()
+    const windows = app().slideShowWindows()
+    for (const window of windows) {
+        try {
+            const deck = window.presentation()
+            if (deck.fullName() === target || deck.name() === name) return window
+        } catch (e) {}
+    }
+    return null
+}
+function view(target) {
+    const window = showWindow(target)
+    if (!window) throw new Error("Slideshow not playing")
+    return window.slideshowView
 }
 // the deck by its full name, else by file name (the managed copy has a unique file name)
 function find(target) {
@@ -59,18 +71,19 @@ const commands: { [name: string]: string } = {
         try { settings.showType = "slide show type speaker" } catch (e) {}
         app().runSlideShow(settings)
         return "ok"`,
-    next: `view().goToNextSlide(); return "ok"`,
-    previous: `view().goToPreviousSlide(); return "ok"`,
-    stop: `view().exitSlideShow(); return "ok"`,
+    next: `view(argv[0]).goToNextSlide(); return "ok"`,
+    previous: `view(argv[0]).goToPreviousSlide(); return "ok"`,
+    stop: `view(argv[0]).exitSlideShow(); return "ok"`,
     // position is null on the end screen of a show
     stat: `
         if (!app().running()) return { state: "closed", position: 0, slides: 0, steps: 0 }
         const deck = find(argv[0])
         if (!deck) return { state: "running", position: 0, slides: 0, steps: 0 }
         const slides = deck.slides.length
-        if (app().slideShowWindows.length > 0) {
+        const window = showWindow(argv[0])
+        if (window) {
             let position = null, steps = null
-            try { const slide = app().slideShowWindows[0].slideshowView.slide; position = slide.slideNumber(); steps = slide.printSteps() } catch (e) {}
+            try { const slide = window.slideshowView.slide; position = slide.slideNumber(); steps = slide.printSteps() } catch (e) {}
             return { state: "viewing", position: position, slides: slides, steps: steps }
         }
         let position = 1
@@ -125,13 +138,13 @@ export class MacPowerPoint {
         return this.call("start", [this.target], 20000)
     }
     next() {
-        return this.call("next")
+        return this.call("next", [this.target])
     }
     prev() {
-        return this.call("previous")
+        return this.call("previous", [this.target])
     }
     stop() {
-        return this.call("stop")
+        return this.call("stop", [this.target])
     }
     stat() {
         return this.call("stat", [this.target])

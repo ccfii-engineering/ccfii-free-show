@@ -132,11 +132,25 @@ describe("WinPowerPoint", () => {
     it("rejects pending requests when the process exits and starts a new one next time", async () => {
         const { win, processes } = setup()
         const step = win.stat()
+        processes[0].stderr.emit("data", "Cannot set the console encoding")
         processes[0].emit("exit", 1)
-        await expect(step).rejects.toBe("presentation app connector stopped")
+        await expect(step).rejects.toBe("presentation app connector stopped (exit code 1): Cannot set the console encoding")
 
         void win.stat()
         expect(processes).toHaveLength(2)
+    })
+
+    it("rejects every pending request when the script dies at start and when it cannot be spawned", async () => {
+        const { win, processes } = setup()
+        const first = win.boot()
+        const second = win.stat()
+        processes[0].emit("exit", 1)
+        await expect(first).rejects.toContain("exit code 1")
+        await expect(second).rejects.toContain("connector stopped")
+
+        const third = win.boot()
+        processes[1].emit("error", new Error("spawn powershell.exe ENOENT"))
+        await expect(third).rejects.toContain("could not start: spawn powershell.exe ENOENT")
     })
 
     it("round trips notes with quotes, backslashes, curly quotes, accents and emoji as UTF-8", async () => {

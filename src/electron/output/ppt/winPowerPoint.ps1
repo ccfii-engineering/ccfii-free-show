@@ -4,9 +4,14 @@
 # Output is UTF-8 without BOM, so quotes, accents and emoji in titles and notes arrive intact.
 $ErrorActionPreference = "Stop"
 $utf8 = New-Object System.Text.UTF8Encoding($false)
-[Console]::InputEncoding = $utf8
-[Console]::OutputEncoding = $utf8
-$OutputEncoding = $utf8
+# Started hidden with piped stdio there is no console, and the console encoding setters can throw: they are only a courtesy.
+# The real work goes through explicit UTF-8 streams on stdin and stdout.
+try { [Console]::InputEncoding = $utf8 } catch {}
+try { [Console]::OutputEncoding = $utf8 } catch {}
+try { $OutputEncoding = $utf8 } catch {}
+$reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), $utf8)
+$writer = New-Object System.IO.StreamWriter([Console]::OpenStandardOutput(), $utf8)
+$writer.AutoFlush = $true
 
 Add-Type -Namespace FreeShow -Name Win32 -MemberDefinition @"
 [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
@@ -16,12 +21,13 @@ public static extern int GetWindowText(System.IntPtr hWnd, System.Text.StringBui
 $script:app = $null
 $script:deck = $null
 
+# The app object that boot or open created is used for every command. Only when none is held (a new process after a restart of
+# this script) a running PowerPoint is attached to; nothing here starts PowerPoint except boot.
 function Get-App {
     if ($script:app) {
         try { $null = $script:app.Name; return $script:app } catch { $script:app = $null }
     }
-    try { $script:app = [System.Runtime.InteropServices.Marshal]::GetActiveObject("PowerPoint.Application") }
-    catch { $script:app = New-Object -ComObject PowerPoint.Application }
+    try { $script:app = [System.Runtime.InteropServices.Marshal]::GetActiveObject("PowerPoint.Application") } catch { $script:app = $null }
     return $script:app
 }
 
@@ -32,6 +38,7 @@ function Get-Deck([string]$path) {
     }
     if ($path) {
         $app = Get-App
+        if (-not $app) { throw "application still not running" }
         foreach ($presentation in $app.Presentations) {
             if ([string]::Equals($presentation.FullName, $path, [System.StringComparison]::OrdinalIgnoreCase)) {
                 $script:deck = $presentation
@@ -59,11 +66,16 @@ function Get-Caption($deck) {
     } catch { return "" }
 }
 
-function Invoke-Command-Boot { $app = Get-App; $app.Visible = -1; return "ok" }
+function Invoke-Command-Boot {
+    # New-Object attaches to a running PowerPoint or starts one; the object is kept for every later command
+    if (-not $script:app) { $script:app = New-Object -ComObject PowerPoint.Application }
+    $script:app.Visible = -1
+    return "ok"
+}
 
 function Invoke-Command-Open($path) {
-    $app = Get-App
-    $app.Visible = -1
+    $null = Invoke-Command-Boot
+    $app = $script:app
     # ReadOnly, no Untitled copy, with a window; the handle is kept for every later command
     $script:deck = $app.Presentations.Open($path, -1, 0, -1)
     return $script:deck.FullName
@@ -79,8 +91,8 @@ function Invoke-Command-Start($path) {
 }
 
 function Invoke-Command-Stat($path) {
-    $app = $null
-    try { $app = [System.Runtime.InteropServices.Marshal]::GetActiveObject("PowerPoint.Application") } catch { return @{ state = "closed"; position = 0; slides = 0 } }
+    $app = Get-App
+    if (-not $app) { return @{ state = "closed"; position = 0; slides = 0 } }
     $deck = $null
     try { $deck = Get-Deck $path } catch { return @{ state = "running"; position = 0; slides = 0 } }
     $slides = $deck.Slides.Count
@@ -143,7 +155,7 @@ function Invoke-Command-Close($path) {
 }
 
 while ($true) {
-    $line = [Console]::In.ReadLine()
+    $line = $reader.ReadLine()
     if ($null -eq $line) { break }
     if ($line.Trim() -eq "") { continue }
 
@@ -170,6 +182,5 @@ while ($true) {
     } catch {
         $response = @{ id = $id; ok = $false; error = [string]$_.Exception.Message }
     }
-    [Console]::Out.WriteLine(($response | ConvertTo-Json -Compress -Depth 5))
-    [Console]::Out.Flush()
+    $writer.WriteLine(($response | ConvertTo-Json -Compress -Depth 5))
 }

@@ -14,6 +14,8 @@ const h = vi.hoisted(() => ({
     closeDeck: vi.fn(async () => {}),
     copies: [] as string[],
     winCreated: 0,
+    platform: "win32",
+    openGate: undefined as undefined | Promise<void>,
     cleanup: vi.fn(async () => {}),
     expectedDeck: null as any
 }))
@@ -25,6 +27,7 @@ vi.mock("slideshow", () => ({
         prev = vi.fn(async () => {})
         boot = vi.fn(async () => {})
         open = vi.fn(async () => {
+            await h.openGate
             if (h.openError) throw h.openError
         })
         close = vi.fn(async () => {})
@@ -90,6 +93,9 @@ async function load() {
 }
 
 beforeEach(() => {
+    h.platform = "win32"
+    h.openGate = undefined
+    vi.spyOn(process, "platform", "get").mockImplementation(() => h.platform as NodeJS.Platform)
     h.instances.length = 0
     h.construct = undefined
     h.focus.mockReset()
@@ -280,6 +286,7 @@ describe("launch token and queued actions", () => {
         h.startGate = new Promise<void>((resolve) => (release = resolve))
         const starting = startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
         await vi.waitFor(() => expect(h.instances).toHaveLength(1))
+        await vi.waitFor(() => expect(h.instances[0].start).toHaveBeenCalled())
 
         await presentationControl({ action: "stop" })
         expect(h.instances[0].stop).not.toHaveBeenCalled()
@@ -313,6 +320,7 @@ describe("queued actions and stalled polls", () => {
         h.startGate = new Promise<void>((resolve) => (release = resolve))
         const starting = startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
         await vi.waitFor(() => expect(h.instances).toHaveLength(1))
+        await vi.waitFor(() => expect(h.instances[0].start).toHaveBeenCalled())
         // a poll that never answers would block the old order
         h.instances[0].stat.mockImplementation(() => new Promise(() => {}))
 
@@ -398,7 +406,7 @@ describe("opening decks", () => {
     })
 
     it("closes the loaded copy with the non-saving macOS close", async () => {
-        const platform = vi.spyOn(process, "platform", "get").mockReturnValue("darwin")
+        h.platform = "darwin"
         try {
             const { startSlideshow } = await load()
             await startSlideshow({ path: "deckA.pptx", program: "PowerPoint", token: "t1" })
@@ -407,12 +415,12 @@ describe("opening decks", () => {
             expect(h.closeDeck).toHaveBeenCalledWith("powerpoint", "/tmp/freeshow-ppt/deckA (FreeShow t1).pptx")
             expect(h.instances[1].close).not.toHaveBeenCalled()
         } finally {
-            platform.mockRestore()
+            h.platform = "win32"
         }
     })
 
     it("still closes the loaded copy when B is launched after Stop", async () => {
-        const platform = vi.spyOn(process, "platform", "get").mockReturnValue("darwin")
+        h.platform = "darwin"
         try {
             const { startSlideshow, presentationControl } = await load()
             await startSlideshow({ path: "deckA.pptx", program: "PowerPoint", token: "t1" })
@@ -423,19 +431,74 @@ describe("opening decks", () => {
 
             expect(h.closeDeck).toHaveBeenCalledWith("powerpoint", "/tmp/freeshow-ppt/deckA (FreeShow t1).pptx")
         } finally {
-            platform.mockRestore()
+            h.platform = "win32"
         }
     })
 
-    it("uses our own connector on Windows, not the package", async () => {
-        const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32")
-        try {
-            const { startSlideshow } = await load()
-            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
-            expect(h.winCreated).toBe(1)
-        } finally {
-            platform.mockRestore()
-        }
+    it("uses our own connector on Windows", async () => {
+        const { startSlideshow } = await load()
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
+        expect(h.winCreated).toBe(1)
+    })
+
+    it("does not start Keynote: alert, cleared state, no connector", async () => {
+        const { startSlideshow } = await load()
+        await startSlideshow({ path: "deck.key", program: "Keynote", token: "t1" })
+        await startSlideshow({ path: "deck.pptx", program: "Keynote", token: "t2" })
+
+        expect(h.instances).toHaveLength(0)
+        expect(h.sent.mock.calls.filter((c) => c[0] === "ALERT" && String(c[1]).includes("Keynote isn't supported in Controller mode")).length).toBe(2)
+        expect(h.sent.mock.calls.some((c) => c[1]?.token === "t1" && c[1]?.id === undefined)).toBe(true)
+    })
+
+    it("does not start the deck when a stop arrives while it is opening, and closes the copy", async () => {
+        const { startSlideshow, presentationControl } = await load()
+        let release = () => {}
+        h.openGate = new Promise<void>((resolve) => (release = resolve))
+        const starting = startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
+        await vi.waitFor(() => expect(h.instances).toHaveLength(1))
+        await vi.waitFor(() => expect(h.instances[0].open).toHaveBeenCalled())
+
+        await presentationControl({ action: "stop" })
+        release()
+        await starting
+
+        expect(h.instances[0].start).not.toHaveBeenCalled()
+        expect(h.instances[0].close).toHaveBeenCalledWith("/tmp/freeshow-ppt/deck (FreeShow t1).pptx")
+        expect(h.sent.mock.calls.some((c) => c[1]?.id === "deck.pptx")).toBe(false)
+        expect(h.sent.mock.calls.some((c) => c[1]?.token === "t1" && c[1]?.id === undefined)).toBe(true)
+    })
+
+    it("closes the copy with the macOS close when a stop arrives while it is opening", async () => {
+        h.platform = "darwin"
+        const { startSlideshow, presentationControl } = await load()
+        let release = () => {}
+        h.openGate = new Promise<void>((resolve) => (release = resolve))
+        const starting = startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
+        await vi.waitFor(() => expect(h.instances[0]?.open).toHaveBeenCalled())
+
+        await presentationControl({ action: "stop" })
+        release()
+        await starting
+
+        expect(h.instances[0].start).not.toHaveBeenCalled()
+        expect(h.closeDeck).toHaveBeenCalledWith("powerpoint", "/tmp/freeshow-ppt/deck (FreeShow t1).pptx")
+    })
+
+    it("asks stat again before judging a deck that is still loading", async () => {
+        h.expectedDeck = { slides: 3, titles: [] }
+        const { startSlideshow } = await load()
+        let calls = 0
+        h.construct = () => {}
+        const original = h.stat
+        h.stat = { state: "viewing", position: 1, slides: 0 }
+        setTimeout(() => (h.stat = original), 200)
+        void calls
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
+
+        // the first answers had no slides yet: the deck was not stopped
+        expect(h.instances[0].stop).not.toHaveBeenCalled()
+        expect(h.sent.mock.calls.some((c) => c[1]?.id === "deck.pptx")).toBe(true)
     })
 
     it("opens a managed copy and never the original path", async () => {

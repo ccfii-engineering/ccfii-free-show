@@ -49,6 +49,29 @@ describe("MacPowerPoint", () => {
         expect(exec.mock.calls[0][1][4]).toBe("/d/Deck (FreeShow a).pptx")
     })
 
+    it("steps, stats and stops only the slide show window of its own presentation", async () => {
+        const exec = fakeExec(() => ok("ok"))
+        const mac = new MacPowerPoint(exec)
+        await mac.open("/d/Deck (FreeShow a).pptx")
+        exec.mockClear()
+
+        await mac.next()
+        await mac.prev()
+        await mac.stop()
+        await mac.stat()
+
+        for (const call of exec.mock.calls) {
+            const script = call[1][3]
+            // the window is found by its presentation, never by position
+            expect(script).not.toContain("slideShowWindows[0]")
+            expect(script).toContain("showWindow")
+            expect(call[1][4]).toBe("/d/Deck (FreeShow a).pptx")
+        }
+        // with no window of our deck the step command reports "not playing"
+        expect(exec.mock.calls[0][1][3]).toContain('throw new Error("Slideshow not playing")')
+        expect(exec.mock.calls[0][1][3]).toContain("view(argv[0])")
+    })
+
     it("keeps curly quotes, accents, dashes and emoji in notes through the JSON round trip", async () => {
         const notes = [chars(0x201c) + "quoted" + chars(0x201d) + " " + chars(0x2013) + " se" + chars(0xf1) + "or " + chars(0x2014) + " " + chars(0x1f600), 'straight "quotes" fine']
         const exec = fakeExec(() => ok({ titles: ["a", "b"], notes }))
