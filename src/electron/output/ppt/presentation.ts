@@ -13,7 +13,7 @@ import { getDisplayStatePath, getProjectorDeps } from "./projectorElectron"
 import { clearDisplayState, recoverDisplay, saveDisplayState } from "./displayRecovery"
 import { WinPowerPoint } from "./winPowerPoint"
 import { OutputHelper } from "../OutputHelper"
-import { setOutputHandoff } from "../helpers/OutputHandoff"
+import { endOutputHandoff, setOutputHandoff } from "../helpers/OutputHandoff"
 import { OutputValues } from "../helpers/OutputValues"
 
 // PowerPoint only: Keynote is not supported in Controller mode (see common/presentation/keynote.ts)
@@ -42,6 +42,8 @@ interface Deck {
     restoreDisplay?(previous: string | null): Promise<unknown>
     /** Windows: export slide `index` (1 based) as a PNG file, when nothing else waits for the connector */
     exportSlide?(index: number, file: string): Promise<void>
+    /** an export is running now (it can delay other requests) */
+    isExporting?(): boolean
     /** app quit: ends the connector process (Windows) */
     dispose?(immediate?: boolean): Promise<void>
 }
@@ -190,8 +192,9 @@ async function takeProjector(show: Deck): Promise<boolean> {
     // PowerPoint must be in front of FreeShow's output on the projector
     OutputHelper.getAllOutputs().forEach((output) => {
         if (!choice.outputIds.includes(output.id) || !output.window.isAlwaysOnTop() || alwaysOnTopDisabled.includes(output.id)) return
-        setOutputHandoff(output.id, true)
+        // off first (applied normally), then the handoff starts: from now on nothing puts the output above the deck
         OutputValues.updateValue({ id: output.id, key: "alwaysOnTop", value: false })
+        setOutputHandoff(output.id, true)
         alwaysOnTopDisabled.push(output.id)
     })
     return true
@@ -204,8 +207,9 @@ function releaseProjector(): Promise<void> {
     const ids = alwaysOnTopDisabled
     alwaysOnTopDisabled = []
     ids.forEach((id) => {
-        setOutputHandoff(id, false)
-        OutputValues.updateValue({ id, key: "alwaysOnTop", value: true })
+        // the value the operator configured during the handoff wins, else the output goes back on top
+        const configured = endOutputHandoff(id)
+        OutputValues.updateValue({ id, key: "alwaysOnTop", value: configured ?? true })
     })
 
     if (!displayChanged) return Promise.resolve()
@@ -433,16 +437,7 @@ async function initPresentation(path: string, program = "powerpoint") {
     void cleanupDeckCopies(copyPath)
 
     // Clear (a stop) or a newer launch arrived while the deck was opening: do not start it, or the canceled show appears full screen
-    if (stopQueued || pendingStart) {
-        if (stopQueued) {
-            stopQueued = false
-            loadedPath = ""
-            await closeCopy(currentSlideshow, program, copyPath)
-            starting = false
-            sendClearedState()
-        }
-        return
-    }
+    if (await cancelledDuringBoot(currentSlideshow, program, copyPath)) return
 
     openedPresentation = path
 
@@ -455,9 +450,13 @@ async function initPresentation(path: string, program = "powerpoint") {
         sendClearedState()
         return
     }
+    if (await cancelledDuringBoot(currentSlideshow, program, copyPath)) return
 
     // the first pictures are made now, while nobody is waiting for the show yet
     await primeSlideImages(currentSlideshow)
+
+    // the last look before START: a Clear or a newer launch during the exports ends the session without a show
+    if (await cancelledDuringBoot(currentSlideshow, program, copyPath)) return
 
     try {
         await currentSlideshow.start()
@@ -500,6 +499,24 @@ async function initPresentation(path: string, program = "powerpoint") {
 
     starting = false
     await updateState()
+}
+
+/**
+ * Checked after every await of the boot sequence (open, projector, pictures) right before START: a stop or a newer launch that arrived
+ * meanwhile ends this session. Nothing is started, our copy is closed (for a stop) and the session goes idle. true when it was cancelled.
+ */
+async function cancelledDuringBoot(show: Deck, program: string, copyPath: string): Promise<boolean> {
+    if (!stopQueued && !pendingStart) return false
+
+    if (stopQueued) {
+        stopQueued = false
+        loadedPath = ""
+        await closeCopy(show, program, copyPath)
+        starting = false
+        sendClearedState()
+    }
+    // a newer launch closes our copy itself when it runs
+    return true
 }
 
 // macOS: our own close that never saves. Elsewhere the connector closes the copy it is given (it is our copy, saving does not matter).
@@ -724,7 +741,8 @@ const pollTimeout = 4000
 function withTimeout<T>(promise: Promise<T>): Promise<T> {
     let timer: NodeJS.Timeout
     const timeout = new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject("presentation app did not answer"), pollTimeout)
+        // a request can wait behind one slide export (6 s): the connector gives it that time, so this must not be shorter
+        timer = setTimeout(() => reject("presentation app did not answer"), pollTimeout + (currentSlideshow?.exportSlide ? 6000 : 0))
     })
     return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
 }
@@ -745,6 +763,11 @@ async function updateState() {
     } catch (err) {
         if (currentSlideshow) console.info("STAT", err)
         if (session !== generation) return
+        // a stat that timed out while a slide export was running is that export's delay, not a dead connector: ask again soon
+        if (show.isExporting?.()) {
+            stateUpdater = setTimeout(updateState, 1000)
+            return
+        }
         // while PowerPoint is on the projector the controller must work: reconnect first, and only treat the deck as ended when
         // the show cannot be confirmed (then FreeShow's output goes back on top)
         if (displayChanged && (await reconnectShow(show, session))) {

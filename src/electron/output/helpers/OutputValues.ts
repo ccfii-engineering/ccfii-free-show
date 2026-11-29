@@ -5,7 +5,7 @@ import { NdiSender } from "../../ndi/NdiSender"
 import type { Output as OutputWindow } from "../Output"
 import { OutputHelper } from "../OutputHelper"
 import type { Output } from "../../../types/Output"
-import { setOutputAlwaysOnTop } from "./OutputAlwaysOnTop"
+import { applyOutputTopmost } from "./OutputHandoff"
 
 const setValues = {
     ndi: async (value: boolean, window: BrowserWindow, id: string) => {
@@ -38,8 +38,9 @@ const setValues = {
         window.setBackgroundColor(value ? "#00000000" : "#000000")
         output.transparent = value
     },
-    alwaysOnTop: (value: boolean, window: BrowserWindow, _id: string, output: OutputWindow) => {
-        setOutputAlwaysOnTop(window, value)
+    alwaysOnTop: (value: boolean, window: BrowserWindow, id: string, output: OutputWindow) => {
+        // a handed off output stays below its deck; the value is remembered and the end of the handoff applies it
+        applyOutputTopmost(window, id, value)
         // show in taskbar if not always on top, because this will also show it in Alt+Tab menu
         window.setSkipTaskbar(value)
         if (output.boundsLocked !== true) window.setResizable(!value)

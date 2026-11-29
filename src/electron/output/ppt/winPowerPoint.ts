@@ -26,7 +26,7 @@ const maxTimeouts = 2
 const exportTimeout = 6000
 const exportGap = 150
 
-type Pending = { resolve: (value: any) => void; reject: (reason: any) => void; timer: NodeJS.Timeout }
+type Pending = { resolve: (value: any) => void; reject: (reason: any) => void; timer: NodeJS.Timeout; cmd: string; args: (string | number)[]; timeout: number }
 
 export class WinPowerPoint {
     private child: WinProcess | null = null
@@ -101,6 +101,34 @@ export class WinPowerPoint {
         else pending.reject(String(message.error ?? "Something went wrong with the presentation controller"))
     }
 
+    private kill(child: WinProcess) {
+        try {
+            if (this.platform === "win32" && child.pid) this.run("taskkill", ["/PID", String(child.pid), "/T", "/F"], () => {})
+            child.kill()
+        } catch {
+            // already gone
+        }
+    }
+
+    /** Replace a stuck process: the requests that waited behind it are sent again to the new one. */
+    private restart(child: WinProcess) {
+        if (this.child === child) this.child = null
+        this.kill(child)
+
+        const waiting = [...this.pending.values()]
+        this.pending.clear()
+        waiting.forEach((entry) => {
+            clearTimeout(entry.timer)
+            this.call(entry.cmd, entry.args, entry.timeout).then(entry.resolve, entry.reject)
+        })
+        this.pumpExports()
+    }
+
+    /** An export is running now (a slow one can delay other requests). */
+    isExporting() {
+        return this.exportRunning
+    }
+
     private pumpExports() {
         if (this.exportRunning || this.pending.size > 0 || !this.exportQueue.length) return
 
@@ -144,20 +172,23 @@ export class WinPowerPoint {
             const timer = setTimeout(() => {
                 if (!this.pending.delete(id)) return
                 reject("presentation app did not answer")
+
+                // COM is serial: an export that outlives its cap keeps blocking everything behind it. Kill that process and start a
+                // new one (it attaches to our presentation by path), reject only this export and send the waiting requests again.
+                if (cmd === "export") {
+                    this.restart(child)
+                    return
+                }
                 this.pumpExports()
                 // two timeouts in a row: the process is stuck, start a new one for the next request
                 if (++this.timeouts >= maxTimeouts) {
                     this.timeouts = 0
                     this.child = null
                     this.rejectAll("presentation app connector restarted")
-                    try {
-                        child.kill()
-                    } catch {
-                        // already gone
-                    }
+                    this.kill(child)
                 }
             }, deadline)
-            this.pending.set(id, { resolve, reject, timer })
+            this.pending.set(id, { resolve, reject, timer, cmd, args, timeout })
             child.stdin.write(JSON.stringify({ id, cmd, args }) + "\n", "utf8")
         })
     }

@@ -51,7 +51,7 @@ describe("output visibility during a PowerPoint handoff", () => {
         OutputVisibility.toggleOutput(output, true, true)
         OutputVisibility.toggleOutput(output, true, false)
 
-        expect(h.setOnTop).not.toHaveBeenCalled()
+        expect(h.setOnTop).not.toHaveBeenCalledWith(h.window, true)
         expect(h.window.moveTop).not.toHaveBeenCalled()
         // after the handoff the configured value applies again
         setOutputHandoff("projector", false)

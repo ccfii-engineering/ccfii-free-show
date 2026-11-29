@@ -1,4 +1,5 @@
 import { screen, type BrowserWindow, type Rectangle } from "electron"
+import { moveOutputToFront } from "./OutputHandoff"
 import { toApp } from "../.."
 import { OUTPUT } from "../../../types/Channels"
 import { OutputHelper } from "../OutputHelper"
@@ -68,7 +69,7 @@ export class OutputBounds {
         const window: BrowserWindow = OutputHelper.getOutput(id)?.window
         if (!window || window.isDestroyed()) return
 
-        window.moveTop()
+        moveOutputToFront(window, id)
     }
 
     static alignWithScreens() {

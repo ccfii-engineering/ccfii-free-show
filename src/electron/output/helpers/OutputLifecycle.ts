@@ -10,8 +10,7 @@ import { setDataNDI } from "../../ndi/talk"
 import { wait } from "../../utils/helpers"
 import { outputOptions } from "../../utils/windowOptions"
 import { OutputHelper } from "../OutputHelper"
-import { setOutputAlwaysOnTop } from "./OutputAlwaysOnTop"
-import { outputAlwaysOnTop } from "./OutputHandoff"
+import { applyOutputTopmost, outputAlwaysOnTop } from "./OutputHandoff"
 import { OutputVisibility } from "./OutputVisibility"
 
 export class OutputLifecycle {
@@ -147,8 +146,9 @@ export class OutputLifecycle {
         window.setSkipTaskbar(!!options.skipTaskbar) // hide from taskbar
         if (isMac) window.minimize() // hide on mac
 
+        // the first show may come long after the window was created (hidden), maybe during a handoff
         window.once("show", () => {
-            if (options.alwaysOnTop) setOutputAlwaysOnTop(window, true)
+            if (options.alwaysOnTop) applyOutputTopmost(window, id, true)
         })
         // window.setVisibleOnAllWorkspaces(true)
 

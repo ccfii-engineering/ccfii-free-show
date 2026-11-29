@@ -348,13 +348,53 @@ describe("WinPowerPoint", () => {
                 () => (settled = true)
             )
 
-            // a normal step times out after 4 s, behind an export it gets the export's 6 s on top
+            // a normal step times out after 4 s, behind an export it gets the export's 6 s on top of its own (the export itself is
+            // killed at 6 s, then the step is sent again to the new process)
             await vi.advanceTimersByTimeAsync(9000)
             expect(settled).toBe(false)
-            await vi.advanceTimersByTimeAsync(1500)
+            await vi.advanceTimersByTimeAsync(10000)
             expect(settled).toBe(true)
             await expect(next).rejects.toBe("presentation app did not answer")
             void processes
+        })
+
+        it("an export that outlives its cap is killed and the connector is restarted, the waiting requests go to the new process", async () => {
+            const { win, processes, run } = setup()
+            const exported = win.exportSlide(1, "a.png")
+            const rejected = expect(exported).rejects.toBe("presentation app did not answer")
+            // a stat waits behind the export
+            const stat = win.stat()
+            expect(processes[0].written.map((request) => request.cmd)).toEqual(["export", "stat"])
+
+            await vi.advanceTimersByTimeAsync(6100)
+            await rejected
+
+            // only the export was rejected: the process was killed (taskkill /T /F) and a new one got the stat
+            expect(processes[0].killed).toBe(true)
+            expect(run).toHaveBeenCalledWith("taskkill", ["/PID", "4242", "/T", "/F"], expect.any(Function))
+            expect(processes).toHaveLength(2)
+            expect(processes[1].written.map((request) => request.cmd)).toEqual(["stat"])
+            processes[1].reply({ id: processes[1].written[0].id, ok: true, result: { state: "viewing", position: 1, slides: 3 } })
+            expect(await stat).toMatchObject({ state: "viewing" })
+        })
+
+        it("a stat that waits behind a running export has its deadline extended, not a false timeout", async () => {
+            const { win, processes } = setup()
+            void win.exportSlide(1, "a.png").catch(() => {})
+            const stat = win.stat()
+            let settled = false
+            stat.then(
+                () => (settled = true),
+                () => (settled = true)
+            )
+
+            // a stat alone would time out after 4 s
+            await vi.advanceTimersByTimeAsync(5500)
+            expect(settled).toBe(false)
+            expect(win.isExporting()).toBe(true)
+            processes[0].reply({ id: processes[0].written[1].id, ok: true, result: { state: "viewing" } })
+            await stat
+            expect(settled).toBe(true)
         })
 
         it("caps one export at 6 s", async () => {

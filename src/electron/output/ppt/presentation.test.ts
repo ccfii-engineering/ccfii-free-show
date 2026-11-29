@@ -28,6 +28,8 @@ const h = vi.hoisted(() => ({
     cleanupImages: vi.fn(async () => {}),
     exported: [] as number[],
     pictures: false,
+    exportGate: undefined as undefined | Promise<void>,
+    exporting: false,
     expectedDeck: null as any
 }))
 
@@ -55,9 +57,11 @@ vi.mock("slideshow", () => ({
         // only the picture tests have a connector that exports (it asks stat first, which other tests count)
         exportSlide = h.pictures
             ? vi.fn(async (index: number) => {
+                  await h.exportGate
                   h.exported.push(index)
               })
             : undefined
+        isExporting = () => h.exporting
         // like the registry: it returns the value it had and now holds the projector
         setDisplay = vi.fn(async () => {
             const before = h.previousDisplay
@@ -180,6 +184,8 @@ beforeEach(() => {
     h.cleanupImages.mockClear()
     h.exported = []
     h.pictures = false
+    h.exportGate = undefined
+    h.exporting = false
     h.expectedDeck = null
     h.stat = { state: "viewing", position: 3, slides: 3 }
     h.info = { titles: ["a", "b", "c"], notes: ["x", "y", "z"] }
@@ -905,6 +911,71 @@ describe("slide pictures", () => {
         await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
         await new Promise((resolve) => setTimeout(resolve, 30))
         expect(stateWithImages().every((entry) => entry.current === null && entry.next === null)).toBe(true)
+    })
+})
+
+describe("boot cancelled and slow exports", () => {
+    it("a Clear during the boot exports starts no show: our copy is closed and the session goes idle", async () => {
+        h.pictures = true
+        const { startSlideshow, presentationControl } = await load()
+        let release = () => {}
+        h.exportGate = new Promise<void>((resolve) => (release = resolve))
+        const starting = startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+        await vi.waitFor(() => expect(h.instances[0]?.exportSlide).toHaveBeenCalled())
+
+        await presentationControl({ action: "stop" })
+        release()
+        await starting
+
+        expect(h.instances[0].start).not.toHaveBeenCalled()
+        expect(h.instances[0].close).toHaveBeenCalledWith("/tmp/freeshow-ppt/deck (FreeShow t1).pptx")
+        expect(h.sent.mock.calls.some((c) => c[1]?.id === "deck.pptx")).toBe(false)
+        expect(h.sent.mock.calls.some((c) => c[1]?.token === "t1" && c[1]?.id === undefined)).toBe(true)
+        // the output and the screen are given back
+        expect(h.instances[0].restoreDisplay).toHaveBeenCalled()
+    })
+
+    it("a newer launch during the boot exports also ends this one without a show", async () => {
+        h.pictures = true
+        const { startSlideshow } = await load()
+        let release = () => {}
+        h.exportGate = new Promise<void>((resolve) => (release = resolve))
+        const first = startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+        await vi.waitFor(() => expect(h.instances[0]?.exportSlide).toHaveBeenCalled())
+        void startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t2", outputId: "out1" })
+        h.exportGate = undefined
+        release()
+        await first
+
+        expect(h.instances[0].start).not.toHaveBeenCalled()
+        await vi.waitFor(() => expect(h.instances).toHaveLength(2))
+    })
+
+    it("a stat that times out while a slide export runs is not taken for a dead connector", async () => {
+        vi.useFakeTimers()
+        try {
+            const { startSlideshow } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+            const show = h.instances[0]
+            let calls = 0
+            h.exporting = true
+            show.stat.mockImplementation(async () => {
+                if (calls++ === 0) throw "presentation app did not answer"
+                return { state: "viewing", position: 2, slides: 3 }
+            })
+            h.sent.mockClear()
+
+            await vi.advanceTimersByTimeAsync(5000)
+            h.exporting = false
+            await vi.advanceTimersByTimeAsync(2000)
+
+            // no cleared state, no release of the projector: the poll just tried again and the show is still live
+            expect(h.sent.mock.calls.some((c) => c[1]?.id === undefined)).toBe(false)
+            expect(h.updateValue.mock.calls.some((c) => c[0].value === true)).toBe(false)
+            expect(h.sent.mock.calls.some((c) => c[1]?.id === "deck.pptx" && c[1]?.stat?.state === "viewing")).toBe(true)
+        } finally {
+            vi.useRealTimers()
+        }
     })
 })
 
