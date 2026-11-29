@@ -7,7 +7,8 @@ const h = vi.hoisted(() => ({
     sent: vi.fn(),
     stat: { state: "viewing", position: 3, slides: 3 } as any,
     info: { titles: ["a", "b", "c"], notes: ["x", "y", "z"] } as any,
-    infoError: undefined as any
+    infoError: undefined as any,
+    startGate: undefined as undefined | Promise<void>
 }))
 
 vi.mock("slideshow", () => ({
@@ -17,7 +18,9 @@ vi.mock("slideshow", () => ({
         prev = vi.fn(async () => {})
         boot = vi.fn(async () => {})
         open = vi.fn(async () => {})
-        start = vi.fn(async () => {})
+        start = vi.fn(async () => {
+            await h.startGate
+        })
         stop = vi.fn(async () => {})
         end = vi.fn()
         stat = vi.fn(async () => h.stat)
@@ -47,6 +50,7 @@ beforeEach(() => {
     h.focus.mockReset()
     h.sent.mockReset()
     h.infoError = undefined
+    h.startGate = undefined
     h.stat = { state: "viewing", position: 3, slides: 3 }
     h.info = { titles: ["a", "b", "c"], notes: ["x", "y", "z"] }
 })
@@ -92,7 +96,7 @@ describe("presentation control", () => {
 
         await presentationControl({ action: "stop" })
 
-        await vi.waitFor(() => expect(h.sent.mock.calls.some((c) => c[1] && Object.keys(c[1]).length === 0)).toBe(true))
+        await vi.waitFor(() => expect(h.sent.mock.calls.some((c) => c[1] && c[1].id === undefined)).toBe(true))
         await presentationControl({ action: "next" })
         expect(h.instances[0].next).not.toHaveBeenCalled()
     })
@@ -104,7 +108,7 @@ describe("presentation control", () => {
         }
         await startSlideshow({ path: "deck.pptx", program: "PowerPoint" })
 
-        expect(h.sent.mock.calls.some((c) => c[1] && Object.keys(c[1]).length === 0)).toBe(true)
+        expect(h.sent.mock.calls.some((c) => c[1] && c[1].id === undefined)).toBe(true)
     })
 
     it("sends titles and notes as arrays even when the app reports none", async () => {
@@ -147,7 +151,7 @@ describe("state updates", () => {
             h.sent.mockClear()
 
             await vi.advanceTimersByTimeAsync(5000)
-            expect(h.sent.mock.calls.some((c) => c[1] && Object.keys(c[1]).length === 0)).toBe(true)
+            expect(h.sent.mock.calls.some((c) => c[1] && c[1].id === undefined)).toBe(true)
             expect(states()).toEqual([])
 
             stat.mockResolvedValue({ state: "viewing", position: 2, slides: 3 })
@@ -190,10 +194,54 @@ describe("state updates", () => {
             await vi.advanceTimersByTimeAsync(10)
 
             expect(states()).toEqual([])
-            expect(h.sent.mock.calls.some((c) => c[1] && Object.keys(c[1]).length === 0)).toBe(true)
+            expect(h.sent.mock.calls.some((c) => c[1] && c[1].id === undefined)).toBe(true)
         } finally {
             vi.useRealTimers()
         }
+    })
+})
+
+describe("launch token and queued actions", () => {
+    it("tags every state, including the cleared one, with the launch token", async () => {
+        const { startSlideshow, presentationControl } = await load()
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
+        await presentationControl({ action: "stop" })
+        await vi.waitFor(() => expect(h.sent.mock.calls.some((c) => c[1] && c[1].id === undefined)).toBe(true))
+
+        const states = h.sent.mock.calls.filter((c) => c[1] && "token" in c[1]).map((c) => c[1])
+        expect(states.length).toBeGreaterThan(1)
+        expect(states.every((state) => state.token === "t1")).toBe(true)
+    })
+
+    it("runs a stop that arrives while starting right after the start finishes", async () => {
+        const { startSlideshow, presentationControl } = await load()
+        let release = () => {}
+        h.startGate = new Promise<void>((resolve) => (release = resolve))
+        const starting = startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
+        await vi.waitFor(() => expect(h.instances).toHaveLength(1))
+
+        await presentationControl({ action: "stop" })
+        expect(h.instances[0].stop).not.toHaveBeenCalled()
+        release()
+        await starting
+
+        await vi.waitFor(() => expect(h.instances[0].stop).toHaveBeenCalled())
+        h.startGate = undefined
+    })
+
+    it("runs the latest start that arrives while starting, with its own token", async () => {
+        const { startSlideshow } = await load()
+        let release = () => {}
+        h.startGate = new Promise<void>((resolve) => (release = resolve))
+        const first = startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
+        await vi.waitFor(() => expect(h.instances).toHaveLength(1))
+        void startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t2" })
+        h.startGate = undefined
+        release()
+        await first
+
+        await vi.waitFor(() => expect(h.instances).toHaveLength(2))
+        await vi.waitFor(() => expect(h.sent.mock.calls.some((c) => c[1]?.token === "t2" && c[1]?.id === "deck.pptx")).toBe(true))
     })
 })
 

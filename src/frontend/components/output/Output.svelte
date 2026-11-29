@@ -26,6 +26,8 @@
     import PdfOutput from "./layers/PdfOutput.svelte"
     import SlideContent from "./layers/SlideContent.svelte"
     import Window from "./Window.svelte"
+    import { OUTPUT } from "../../../types/Channels"
+    import { send } from "../../utils/request"
     import { resolveVisibleBackgrounds } from "./presentationState"
 
     export let outputId = ""
@@ -336,18 +338,22 @@
         actualCurrentLineId = undefined
         isSlideClearing = true
     }
-    // a PowerPoint window capture is shown only after its first frame, until then the previous content stays
+    // a PowerPoint window capture is shown only after its first frame, until then the previous content stays on air
+    // (also on a restart: the old capture stays until the new window has a frame)
     $: pptScreenId = !presentationCleared && layers.includes("slide") && slide?.type === "ppt" ? slide.screen?.id || "" : ""
-    let pptReadyId = ""
-    $: if (!pptScreenId) pptReadyId = ""
-    function pptFrame() {
-        pptReadyId = pptScreenId
+    let pptShownId = ""
+    $: if (!pptScreenId) pptShownId = ""
+    function pptFrame(id: string) {
+        if (id !== pptScreenId) return
+        pptShownId = id
+        // the app moves the launch to "on air" and clears the background from this report
+        if ($currentWindow === "output" && slide?.id) send(OUTPUT, ["MAIN_PPT_FRAME"], { id: slide.id, outputId })
         updateSlide()
     }
     function updateSlide() {
         // update clearing variable before setting slide value (used for conditions to not show up again while clearing)
         const slideActive = !presentationCleared && layers.includes("slide")
-        if (slideActive && slide?.type === "ppt" && (!pptScreenId || pptReadyId !== pptScreenId)) return
+        if (slideActive && slide?.type === "ppt" && !pptShownId) return
         isSlideClearing = !slide || !slideActive
 
         setTimeout(() => {
@@ -400,10 +406,15 @@
         <Overlay overlay={{ items: currentMetadataItems }} isClearing={isMetadataClearing || isSlideClearing} {outputId} transition={transitions.text} />
     {/if}
 
+    {#if pptShownId && pptShownId !== pptScreenId}
+        <span style="zoom: {1 / ratio};">
+            <Window id={pptShownId} class="media" style="width: 100%;height: 100%;" />
+        </span>
+    {/if}
     {#if pptScreenId}
-        <span style="zoom: {1 / ratio};{pptReadyId === pptScreenId ? '' : 'visibility: hidden;'}">
+        <span style="zoom: {1 / ratio};{pptShownId === pptScreenId ? '' : 'visibility: hidden;'}">
             {#key pptScreenId}
-                <Window id={pptScreenId} class="media" style="width: 100%;height: 100%;" on:frame={pptFrame} />
+                <Window id={pptScreenId} class="media" style="width: 100%;height: 100%;" on:frame={() => pptFrame(pptScreenId)} />
             {/key}
         </span>
     {/if}

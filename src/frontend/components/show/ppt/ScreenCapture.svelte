@@ -98,8 +98,7 @@
 
 {#if chosenWindow}
     <!-- WIP save a snapshot of the first slide to preview? -->
-    <!-- "frame" (first video frame) is passed on to the parent -->
-    <Window id={chosenWindow.id} class="media" style="width: 100%;height: 100%;pointer-events: none;position: absolute;" on:frame />
+    <Window id={chosenWindow.id} class="media" style="width: 100%;height: 100%;pointer-events: none;position: absolute;" />
 {:else if chooseWindow.length}
     <div style="display: flex;flex-direction: column;width: 100%;height: 100%;">
         <p style="padding: 0 10px;"><T id="presentation_control.choose_window" />:</p>

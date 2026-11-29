@@ -19,33 +19,21 @@ function baseName(fileName: string) {
 }
 
 // "Slide Show" in the languages PowerPoint is commonly used in (the part before the file name is localized)
-const slideshowTitle = /(slide ?show|diaporama|diashow|bildschirmpr\w*sentation|presentación|presentaci[oó]n en pantalla|presentazione|apresentação|vertoning|スライド ?ショー|幻灯片放映|슬라이드 ?쇼)/
+const slideshowTitle = /(slide ?show|diaporama|diashow|bildschirmpr\S*sentation|presentación|presentaci[oó]n en pantalla|presentazione|apresentação|vertoning|スライド ?ショー|幻灯片放映|슬라이드 ?쇼)/
 
-// the deck name must stand alone, so "deck.pptx" does not match "deck2.pptx" and "deck" does not match "deck.final.pptx"
-function mentions(name: string, token: string) {
-    if (!token) return false
-    const isWord = (char: string | undefined) => !!char && /[\p{L}\p{N}_]/u.test(char)
-    let index = name.indexOf(token)
-    while (index >= 0) {
-        const before = name[index - 1]
-        const after = name[index + token.length]
-        if (!isWord(before) && !isWord(after) && after !== ".") return true
-        index = name.indexOf(token, index + 1)
-    }
-    return false
-}
+// titles are split into segments on a spaced hyphen, en dash or em dash: "PowerPoint Slide Show - deck.pptx"
+const segmentsOf = (name: string) => name.split(/ [-\u2013\u2014] /).map((part) => part.trim())
 
-// a browser title ("... - Google Chrome") is never a slideshow window, even when it contains "PowerPoint Slide Show"
-const browserName = /^((google|microsoft|mozilla) )?(chrome|edge|firefox|safari|brave|opera|vivaldi|arc)( browser)?$/
-function isBrowser(name: string) {
-    if (/(google chrome|microsoft edge|mozilla firefox)/.test(name)) return true
-    return name.split(/ [-\u2013\u2014|] /).some((part) => browserName.test(part.trim()))
-}
+// a browser title ("deck.pptx - Google Chrome") is never a slideshow window, even with "PowerPoint Slide Show" in it
+const browserName = /^((google|microsoft|mozilla) )?(chrome|chromium|edge|firefox|safari|brave|opera|vivaldi|arc)( browser)?$/
 
 /**
  * Find the slideshow window for a deck.
- * `match` can be selected automatically: a window of the presentation app (or with a slideshow title) that names this deck,
- * and is not the editor window ("deck.pptx - PowerPoint"). Browsers, other decks and editor windows never auto-select.
+ * `match` can be selected automatically. All of these must hold:
+ * - a segment of the title equals the deck file name or its base name exactly (so "new deck.pptx" or "deck2.pptx" do not match),
+ * - the title is a PowerPoint/Keynote window (an app-name segment or a localized slideshow title),
+ * - it is not the editor window ("deck.pptx - PowerPoint"),
+ * - no segment is a browser name.
  * `choices` is everything that could be it, for the operator to pick from.
  */
 export function findSlideshowWindows(windows: CaptureWindow[], fileName: string, appName: string): { match: CaptureWindow[]; choices: CaptureWindow[] } {
@@ -55,15 +43,16 @@ export function findSlideshowWindows(windows: CaptureWindow[], fileName: string,
     if (!file) return { match: [], choices: [] }
 
     const apps = [...new Set([app, "powerpoint", "keynote"].filter(Boolean))]
-    const list = windows.filter((window) => window?.name).map((window) => ({ window, name: normalizeTitle(window.name) }))
+    const list = windows.filter((window) => window?.name).map((window) => ({ window, segments: segmentsOf(normalizeTitle(window.name)) }))
 
-    const isDeck = (name: string) => mentions(name, file) || mentions(name, base)
-    const isApp = (name: string) => apps.some((a) => name.includes(a))
-    const isSlideshow = (name: string) => slideshowTitle.test(name)
-    const isEditor = (name: string) => !isSlideshow(name) && (name.startsWith(file + " - ") || name.startsWith(base + " - ") || apps.some((a) => name.endsWith(" - " + a)))
+    const isDeck = (segments: string[]) => segments.some((part) => part === file || part === base)
+    const isApp = (segments: string[]) => segments.some((part) => apps.includes(part))
+    const isSlideshow = (segments: string[]) => segments.some((part) => slideshowTitle.test(part))
+    const isEditor = (segments: string[]) => !isSlideshow(segments) && (segments[0] === file || segments[0] === base) && isApp(segments.slice(1))
+    const isBrowser = (segments: string[]) => segments.some((part) => browserName.test(part))
 
-    const match = list.filter(({ name }) => isDeck(name) && (isApp(name) || isSlideshow(name)) && !isEditor(name) && !isBrowser(name)).map((a) => a.window)
-    const choices = list.filter(({ name }) => isDeck(name) || isApp(name)).map((a) => a.window)
+    const match = list.filter(({ segments }) => isDeck(segments) && (isApp(segments) || isSlideshow(segments)) && !isEditor(segments) && !isBrowser(segments)).map((a) => a.window)
+    const choices = list.filter(({ segments }) => isDeck(segments) || isApp(segments) || isSlideshow(segments)).map((a) => a.window)
 
     return { match, choices }
 }

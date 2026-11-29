@@ -14,6 +14,7 @@ import { clearOverlayTimer, clearPlayingVideo, getAllActiveOutputIds, getAllActi
 import { _show } from "../helpers/shows"
 import { getActiveTimelinePlayback } from "../timeline/TimelinePlayback"
 import { updateMappedEntries } from "../../utils/mapStoreEntries"
+import { cancelPptLaunch } from "../show/ppt/pptLaunch"
 import { clearPresentation, isPresentationCleared } from "./presentationState"
 
 export function clearAll(button = false) {
@@ -22,6 +23,9 @@ export function clearAll(button = false) {
 
     // reset slide cache on Escape
     outputSlideCache.set({})
+
+    // a deck that is still starting must not come back after Clear all
+    cancelPptLaunch()
 
     const outputIds = getAllActiveOutputIds()
     const audioCleared = !Object.keys(get(playingAudio)).length && !get(playingMetronome)

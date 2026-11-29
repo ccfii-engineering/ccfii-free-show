@@ -7,12 +7,13 @@
     import { translateText } from "../../../utils/language"
     import Icon from "../../helpers/Icon.svelte"
     import { getFileName, removeExtension } from "../../helpers/media"
-    import { getActiveOutputs, getOutputContent, setOutput } from "../../helpers/output"
+    import { getOutputContent } from "../../helpers/output"
     import T from "../../helpers/T.svelte"
     import Button from "../../inputs/Button.svelte"
     import Dropdown from "../../inputs/Dropdown.svelte"
-    import { clearBackground } from "../../output/clear"
     import Center from "../../system/Center.svelte"
+    import { cancelPptLaunch, cancelPptLaunchUnless } from "./pptLaunch"
+    import { pptLaunch, pptLaunchPhase } from "./pptLaunchInstance"
     import ScreenCapture from "./ScreenCapture.svelte"
 
     export let show: ShowRef
@@ -23,16 +24,14 @@
         requestMain(Main.SLIDESHOW_GET_APPS, undefined, (a) => presentationApps.set(a || []))
     })
 
-    let opening = false
+    // the launch itself (boot, going live, first output frame) is handled by pptLaunch
+    $: opening = $pptLaunchPhase === "booting" && pptLaunch.path() === show.id
     let retry = false
     function newPresentation() {
         if ($outLocked) return
 
-        reset()
-        opening = true
-
-        // the current output stays on air until the deck is live and its window has a frame
-        sendMain(Main.START_SLIDESHOW, { path: show.id, program: $special.presentationApp || "PowerPoint" })
+        retry = false
+        pptLaunch.launch(show.id, $special.presentationApp || "PowerPoint", show.name || removeExtension(getFileName(show.id)))
 
         setTimeout(() => (opening ? (retry = true) : ""), 8000)
     }
@@ -49,35 +48,17 @@
 
     $: outSlide = getOutputContent("", $outputs)
 
-    $: if (opening && $presentationData?.id === show.id) start()
-    function start() {
-        let name = show.name || removeExtension(getFileName(show.id))
-        setOutput("slide", { type: "ppt", id: show.id, name, page: $presentationData.stat?.position - 1, pages: $presentationData.stat?.slides })
-
-        // update current out slide manually
-        let outputId = getActiveOutputs($outputs, false, true, true)[0]
-        outSlide = $outputs[outputId]?.out?.slide
-
-        // the background is cleared with the first frame of the deck's window
-        clearBackgroundOnFrame = true
-        reset()
-    }
-
-    let clearBackgroundOnFrame = false
-    function firstFrame() {
-        if (!clearBackgroundOnFrame) return
-        clearBackgroundOnFrame = false
-        clearBackground()
-    }
-
     onDestroy(() => {
-        if ($activeShow?.type !== "ppt") sendMain(Main.PRESENTATION_CONTROL, { action: "stop" })
+        if ($activeShow?.type !== "ppt") {
+            cancelPptLaunch()
+            sendMain(Main.PRESENTATION_CONTROL, { action: "stop" })
+        }
     })
 
-    $: if (show.id) reset()
-    function reset() {
-        opening = false
+    // switching to another deck ends a launch that is not on air yet
+    $: if (show.id) {
         retry = false
+        cancelPptLaunchUnless(show.id)
     }
 
     function restartPresentation() {
@@ -99,7 +80,7 @@
     </Center>
 {:else if outSlide?.id === show.id}
     <div class="fill">
-        <ScreenCapture path={show.id} on:frame={firstFrame} />
+        <ScreenCapture path={show.id} />
     </div>
 
     {#if $presentationData?.id === show.id && $presentationData?.stat?.slides}

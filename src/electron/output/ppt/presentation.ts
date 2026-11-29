@@ -23,14 +23,30 @@ function sendClearedState() {
     generation++
     lastInfo = emptyInfo
     if (stateUpdater) clearTimeout(stateUpdater)
-    sendToMain(ToMain.PRESENTATION_STATE, {})
+    publish({})
+}
+
+// every state carries the launch token of the app that started this deck, so the app can ignore states of other launches
+let launchToken = ""
+function publish(state: { id?: string; stat?: any; info?: any }) {
+    sendToMain(ToMain.PRESENTATION_STATE, { ...state, token: launchToken } as any)
 }
 
 let alwaysOnTopDisabled: string[] = []
 let starting = false
-export async function startSlideshow(data: { path: string; program: string }) {
-    if (closing || starting) return
+// a start or stop that arrives while a start is running is kept and run when it ends, never dropped
+let pendingStart: { path: string; program: string; token?: string } | null = null
+let stopQueued = false
+export async function startSlideshow(data: { path: string; program: string; token?: string }) {
+    if (closing) return
+    if (starting) {
+        pendingStart = data
+        stopQueued = false
+        return
+    }
     starting = true
+    stopQueued = false
+    launchToken = data.token || ""
 
     try {
         await initPresentation(
@@ -46,6 +62,16 @@ export async function startSlideshow(data: { path: string; program: string }) {
     } finally {
         // never stay stuck on any exit path
         starting = false
+    }
+
+    if (pendingStart) {
+        const next = pendingStart
+        pendingStart = null
+        return startSlideshow(next)
+    }
+    if (stopQueued) {
+        stopQueued = false
+        stopSlideshow()
     }
 
     if (alwaysOnTopDisabled.length) return
@@ -223,6 +249,11 @@ const presentationActions = {
 }
 
 export async function presentationControl(data: { action: string }) {
+    if (data.action === "stop" && starting) {
+        pendingStart = null
+        stopQueued = true
+        return
+    }
     if (!currentSlideshow) return
 
     try {
@@ -254,7 +285,7 @@ async function updateState() {
         if (currentSlideshow) console.info("STAT", err)
         if (session !== generation) return
         // the app does not answer: the deck is not live, but keep polling so the state returns when it does
-        sendToMain(ToMain.PRESENTATION_STATE, {})
+        publish({})
         if (stateUpdater) clearTimeout(stateUpdater)
         stateUpdater = setTimeout(updateState, 5000)
         return
@@ -262,13 +293,13 @@ async function updateState() {
     if (session !== generation) return
 
     // go live with the position first: titles and notes can fail (e.g. a quote in a note breaks the connector's JSON)
-    sendToMain(ToMain.PRESENTATION_STATE, { id, stat, info: lastInfo })
+    publish({ id, stat, info: lastInfo })
 
     try {
         const info = normalizeInfo(await show.info())
         if (session !== generation) return
         lastInfo = info
-        sendToMain(ToMain.PRESENTATION_STATE, { id, stat, info })
+        publish({ id, stat, info })
     } catch (err) {
         if (currentSlideshow) console.info("INFO", err)
         if (session !== generation) return

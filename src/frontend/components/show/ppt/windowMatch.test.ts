@@ -14,7 +14,7 @@ describe("findSlideshowWindows", () => {
         const windows = [w("Document viewer: deck.pptx - Chrome"), w("deck.pptx - PowerPoint")]
         const result = find(windows, "deck.pptx")
         expect(result.match).toEqual([])
-        expect(result.choices).toEqual(windows)
+        expect(result.choices).toEqual([windows[1]])
     })
 
     it("never auto-selects a browser window, even with a slideshow title", () => {
@@ -29,6 +29,15 @@ describe("findSlideshowWindows", () => {
         expect(find(windows, "deck.pptx").match).toEqual([windows[2]])
         expect(find([windows[0]], "deck.pptx").match).toEqual([])
         expect(find([windows[1]], "deck.pptx").match).toEqual([])
+    })
+
+    it("never auto-selects when the deck name is only part of a segment or a browser is named", () => {
+        expect(find([w("PowerPoint Slide Show - new deck.pptx")], "deck.pptx").match).toEqual([])
+        expect(find([w("PowerPoint Slide Show - deck.pptx - Chromium")], "deck.pptx").match).toEqual([])
+        expect(find([w("PowerPoint Slide Show - deck.pptx \u2014 Mozilla Firefox")], "deck.pptx").match).toEqual([])
+        expect(find([w("PowerPoint Slide Show \u2013 deck.pptx")], "deck.pptx").match).toHaveLength(1)
+        expect(find([w("PowerPoint Slide Show \u2014 deck.pptx")], "deck.pptx").match).toHaveLength(1)
+        expect(find([w("PowerPoint Slide Show - deck")], "deck.pptx").match).toHaveLength(1)
     })
 
     it("never auto-selects another deck's slideshow", () => {

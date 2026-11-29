@@ -1,4 +1,5 @@
 import { get } from "svelte/store"
+import { pptLaunch } from "../components/show/ppt/pptLaunchInstance"
 import { CLOUD, CONTROLLER, NDI, OUTPUT, OUTPUT_STREAM, REMOTE, STAGE } from "../../types/Channels"
 import type { ClientMessage } from "../../types/Socket"
 import type { OutputStateHealth } from "../../types/OutputState"
@@ -181,6 +182,8 @@ const receiveOUTPUTasMAIN: any = {
         videosTime.update((a) => ({ ...a, ...filtered }))
     },
     PLAYBACK_STATE: (msg: any) => publishPlaybackReport(msg),
+    // the output window drew the first frame of the PowerPoint window capture
+    MAIN_PPT_FRAME: (msg: { id?: string }) => pptLaunch.onFrame(msg?.id || ""),
     MAIN_VIDEO_ENDED: async (msg) => {
         if (!msg || clearing.includes(msg.id)) return
         clearing.push(msg.id)

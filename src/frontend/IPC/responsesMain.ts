@@ -1,4 +1,5 @@
 import { get } from "svelte/store"
+import { pptLaunch } from "../components/show/ppt/pptLaunchInstance"
 import type { ContentProviderId } from "../../electron/contentProviders/base/types"
 import type { ToMainSendPayloads } from "../../types/IPC/ToMain"
 import { ToMain } from "../../types/IPC/ToMain"
@@ -231,7 +232,10 @@ export const mainResponses: MainResponses = {
     [ToMain.RECENTLY_ADDED_FILES]: (data) => updateRecentlyAddedFiles(data.paths),
     [Main.MEDIA_TRACKS]: (data) => setMediaTracks(data),
     [ToMain.API_TRIGGER2]: (data) => triggerAction(data),
-    [ToMain.PRESENTATION_STATE]: (data) => presentationData.set(data),
+    [ToMain.PRESENTATION_STATE]: (data) => {
+        // states of another launch generation never go live
+        if (pptLaunch.onState(data)) presentationData.set(data)
+    },
     // TOP BAR
     [Main.MAXIMIZED]: (data) => windowState.set({ ...windowState, maximized: data }),
     // MEDIA CACHE

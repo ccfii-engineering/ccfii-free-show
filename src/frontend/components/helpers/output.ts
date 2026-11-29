@@ -1,4 +1,5 @@
 import { get } from "svelte/store"
+import { cancelPptLaunch, cancelPptLaunchUnless } from "../show/ppt/pptLaunch"
 import { uid } from "uid"
 import { OUTPUT } from "../../../types/Channels"
 import { Main } from "../../../types/IPC/Main"
@@ -141,6 +142,12 @@ export function setOutput(type: string, data: any, toggle = false, outputId = ""
             if (!nextOutput.out) nextOutput = { ...nextOutput, out: {} }
             if (!nextOutput.out?.[type]) nextOutput = { ...nextOutput, out: { ...nextOutput.out, [type]: type === "overlays" || type === "effects" ? [] : null } }
             data = clone(inputData)
+
+            // a launch that is not on air yet ends when the slide is cleared or another slide is output
+            if (type === "slide") {
+                if (data?.type === "ppt") cancelPptLaunchUnless(data.id)
+                else cancelPptLaunch()
+            }
 
             if (type === "slide" && data === null && output.out?.slide?.type === "ppt") {
                 sendMain(Main.PRESENTATION_CONTROL, { action: "stop" })
