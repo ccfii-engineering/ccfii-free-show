@@ -46,7 +46,7 @@ export function clearAll(button = false) {
     clearRuntimeTimers(outputIds)
 
     // by what runs: a deck that replaced the output slide (scripture, another show) must still be stopped
-    if (deckNeedsStop(hasPowerPoint, get(presentationData))) sendMain(Main.PRESENTATION_CONTROL, { action: "stop" })
+    if (deckNeedsStop(hasPowerPoint, get(presentationData))) sendMain(Main.PRESENTATION_CONTROL, { action: "stop", token: get(presentationData)?.token })
     clearAudio("", { clearPlaylist: true, commonClear: true })
     customMessageCredits.set("")
     customActionActivation("output_changed")

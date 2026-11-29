@@ -728,7 +728,19 @@ const presentationActions = {
     stop: () => stopSlideshow()
 }
 
-export async function presentationControl(data: { action: string }) {
+const stepActions = ["next", "previous", "first", "last", "goto"]
+
+export async function presentationControl(data: { action: string; token?: string }) {
+    // the launch this call belongs to is fixed before any await
+    const serial = launchSerial
+    const isStep = stepActions.includes(data.action)
+
+    // A step is for the live session of its own launch and nothing else: a stale token (the operator started another deck while a
+    // controller still showed the old one) or a session that is not live is dropped silently, with no connector call, no poll and
+    // no state. A stop of another launch is dropped too: that deck is already gone, the current one is not touched.
+    if (isStep && (!data.token || data.token !== launchToken || sessionState !== "live")) return
+    if (data.action === "stop" && data.token && data.token !== launchToken) return
+
     if (data.action === "stop" && (starting || closing)) {
         pendingStart = null
         // while closing, the stop is already happening
@@ -744,7 +756,7 @@ export async function presentationControl(data: { action: string }) {
         console.error("Could not execute action:", err)
     }
 
-    const serial = launchSerial
+    // the poll for this action belongs to the launch the action was for
     setTimeout(() => updateState(serial))
 }
 

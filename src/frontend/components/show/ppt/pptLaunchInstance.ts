@@ -16,7 +16,7 @@ export const pptLaunch = createPptLaunch({
     // the deck belongs to the first active output (PowerPoint replaces FreeShow on its display)
     targetOutput: () => getAllActiveOutputIds()[0] || "",
     start: (request) => sendMain(Main.START_SLIDESHOW, request),
-    stop: () => sendMain(Main.PRESENTATION_CONTROL, { action: "stop" }),
+    stop: (token) => sendMain(Main.PRESENTATION_CONTROL, { action: "stop", token }),
     showSlide: (path, name, token, outputId) => {
         const data = get(presentationData)
         // keep the screen of the slide that is on air, so a restart does not drop the old capture before the new frame

@@ -194,31 +194,31 @@ beforeEach(() => {
 describe("presentation control", () => {
     it("still advances on the last slide so click animations can play", async () => {
         const { startSlideshow, presentationControl } = await load()
-        await startSlideshow({ path: "deck.pptx", program: "PowerPoint" })
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
 
-        await presentationControl({ action: "next" })
+        await presentationControl({ action: "next", token: "t1" })
 
         expect(h.instances[0].next).toHaveBeenCalledTimes(1)
     })
 
     it("debounces rapid next calls", async () => {
         const { startSlideshow, presentationControl } = await load()
-        await startSlideshow({ path: "deck.pptx", program: "PowerPoint" })
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
 
-        await presentationControl({ action: "next" })
-        await presentationControl({ action: "next" })
+        await presentationControl({ action: "next", token: "t1" })
+        await presentationControl({ action: "next", token: "t1" })
 
         expect(h.instances[0].next).toHaveBeenCalledTimes(1)
     })
 
     it("steps once when two next calls arrive before the first finishes", async () => {
         const { startSlideshow, presentationControl } = await load()
-        await startSlideshow({ path: "deck.pptx", program: "PowerPoint" })
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
         let release = () => {}
         h.instances[0].next.mockImplementation(() => new Promise<void>((resolve) => (release = resolve)))
 
-        const first = presentationControl({ action: "next" })
-        const second = presentationControl({ action: "next" })
+        const first = presentationControl({ action: "next", token: "t1" })
+        const second = presentationControl({ action: "next", token: "t1" })
         await vi.waitFor(() => expect(h.instances[0].next).toHaveBeenCalled())
         release()
         await Promise.all([first, second])
@@ -228,13 +228,13 @@ describe("presentation control", () => {
 
     it("sends an empty state when the slideshow is stopped", async () => {
         const { startSlideshow, presentationControl } = await load()
-        await startSlideshow({ path: "deck.pptx", program: "PowerPoint" })
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
         h.sent.mockClear()
 
         await presentationControl({ action: "stop" })
 
         await vi.waitFor(() => expect(h.sent.mock.calls.some((c) => c[1] && c[1].id === undefined)).toBe(true))
-        await presentationControl({ action: "next" })
+        await presentationControl({ action: "next", token: "t1" })
         expect(h.instances[0].next).not.toHaveBeenCalled()
     })
 
@@ -243,7 +243,7 @@ describe("presentation control", () => {
         h.construct = () => {
             throw new Error("boom")
         }
-        await startSlideshow({ path: "deck.pptx", program: "PowerPoint" })
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
 
         expect(h.sent.mock.calls.some((c) => c[1] && c[1].id === undefined)).toBe(true)
     })
@@ -251,7 +251,7 @@ describe("presentation control", () => {
     it("sends titles and notes as arrays even when the app reports none", async () => {
         h.info = undefined
         const { startSlideshow } = await load()
-        await startSlideshow({ path: "deck.pptx", program: "PowerPoint" })
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
 
         const call = h.sent.mock.calls.find((c) => c[1]?.id === "deck.pptx")
         expect(call?.[1].info).toEqual({ titles: [], notes: [] })
@@ -266,7 +266,7 @@ describe("state updates", () => {
         try {
             h.infoError = "Invalid response type from connector: SyntaxError: Unexpected token"
             const { startSlideshow } = await load()
-            await startSlideshow({ path: "deck.pptx", program: "PowerPoint" })
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
 
             expect(states().length).toBeGreaterThanOrEqual(1)
             expect(states()[0]).toMatchObject({ stat: { position: 3, slides: 3 }, info: { titles: [], notes: [] } })
@@ -306,7 +306,7 @@ describe("state updates", () => {
         vi.useFakeTimers()
         try {
             const { startSlideshow } = await load()
-            await startSlideshow({ path: "deck.pptx", program: "PowerPoint" })
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
             h.infoError = "Invalid response type from connector"
             h.sent.mockClear()
 
@@ -322,7 +322,7 @@ describe("state updates", () => {
         vi.useFakeTimers()
         try {
             const { startSlideshow, presentationControl } = await load()
-            await startSlideshow({ path: "deck.pptx", program: "PowerPoint" })
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
             let release: (value: any) => void = () => {}
             let calls = 0
             // the first stat (the poll) hangs, the checks after Stop answer
@@ -907,7 +907,7 @@ describe("slide pictures", () => {
             const done = h.exported.length
 
             h.exported.length = 0
-            await presentationControl({ action: "next" })
+            await presentationControl({ action: "next", token: "t1" })
             await vi.advanceTimersByTimeAsync(2000)
             expect(h.exported.length).toBeLessThanOrEqual(done)
             const before = h.exported.length
@@ -936,6 +936,112 @@ describe("slide pictures", () => {
         await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
         await new Promise((resolve) => setTimeout(resolve, 30))
         expect(stateWithImages().every((entry) => entry.current === null && entry.next === null)).toBe(true)
+    })
+})
+
+describe("steps belong to their launch", () => {
+    const aot = (value: boolean) => h.updateValue.mock.calls.filter((c) => c[0].key === "alwaysOnTop" && c[0].value === value).length
+
+    it("a step with deck A's token while deck B boots does nothing: no connector call, no poll, no handoff or screen change", async () => {
+        vi.useFakeTimers()
+        try {
+            h.pictures = true
+            const { startSlideshow, presentationControl } = await load()
+            await startSlideshow({ path: "a.pptx", program: "PowerPoint", token: "tA", outputId: "out1" })
+            h.exportGate = new Promise<void>(() => {})
+            void startSlideshow({ path: "b.pptx", program: "PowerPoint", token: "tB", outputId: "out1" })
+            await vi.advanceTimersByTimeAsync(10)
+
+            h.stat = { state: "editing", position: 1, slides: 3 }
+            h.updateValue.mockClear()
+            h.sent.mockClear()
+            h.instances.forEach((show) => {
+                show.next.mockClear()
+                show.prev.mockClear()
+                show.stat.mockClear()
+                show.restoreDisplay.mockClear()
+            })
+
+            await presentationControl({ action: "next", token: "tA" })
+            await presentationControl({ action: "previous", token: "tA" })
+            await vi.advanceTimersByTimeAsync(7000)
+
+            for (const show of h.instances) {
+                expect(show.next).not.toHaveBeenCalled()
+                expect(show.prev).not.toHaveBeenCalled()
+                expect(show.restoreDisplay).not.toHaveBeenCalled()
+            }
+            expect(h.instances[1].stat).not.toHaveBeenCalled()
+            expect(aot(true)).toBe(0)
+            expect(h.sent.mock.calls.some((c) => c[0] === "PRESENTATION_STATE")).toBe(false)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it("a step with deck A's token after deck B is live does not advance B, a step with B's token does exactly once", async () => {
+        // Stop of the old deck does not change the shared stat of the fake, so B's first poll sees a running show
+        h.stopKeepsShowing = true
+        const { startSlideshow, presentationControl } = await load()
+        await startSlideshow({ path: "a.pptx", program: "PowerPoint", token: "tA", outputId: "out1" })
+        await startSlideshow({ path: "b.pptx", program: "PowerPoint", token: "tB", outputId: "out1" })
+        const show = h.instances[1]
+
+        await presentationControl({ action: "next", token: "tA" })
+        await presentationControl({ action: "next" })
+        expect(show.next).not.toHaveBeenCalled()
+        expect(h.instances[0].next).not.toHaveBeenCalled()
+
+        await presentationControl({ action: "next", token: "tB" })
+        expect(show.next).toHaveBeenCalledTimes(1)
+    })
+
+    it("a stop for another launch does not touch the current one, a stop of the current one works", async () => {
+        h.stopKeepsShowing = true
+        const { startSlideshow, presentationControl } = await load()
+        await startSlideshow({ path: "a.pptx", program: "PowerPoint", token: "tA", outputId: "out1" })
+        await startSlideshow({ path: "b.pptx", program: "PowerPoint", token: "tB", outputId: "out1" })
+        const show = h.instances[1]
+        show.stop.mockClear()
+
+        await presentationControl({ action: "stop", token: "tA" })
+        expect(show.stop).not.toHaveBeenCalled()
+
+        await presentationControl({ action: "stop", token: "tB" })
+        expect(show.stop).toHaveBeenCalledTimes(1)
+    })
+
+    it("a poll that an action of deck A started, and that resolves after deck B began, has no effect", async () => {
+        vi.useFakeTimers()
+        try {
+            const { startSlideshow, presentationControl } = await load()
+            await startSlideshow({ path: "a.pptx", program: "PowerPoint", token: "tA", outputId: "out1" })
+            const showA = h.instances[0]
+            let release: (value: any) => void = () => {}
+            showA.stat.mockImplementation(() => new Promise((resolve) => (release = resolve)))
+
+            // A's step schedules a poll for A, the poll starts and hangs on stat
+            await presentationControl({ action: "next", token: "tA" })
+            await vi.advanceTimersByTimeAsync(10)
+
+            // deck B starts while that poll is still waiting
+            h.exportGate = new Promise<void>(() => {})
+            h.pictures = true
+            void startSlideshow({ path: "b.pptx", program: "PowerPoint", token: "tB", outputId: "out1" })
+            await vi.advanceTimersByTimeAsync(10)
+            h.sent.mockClear()
+            h.updateValue.mockClear()
+            h.instances.forEach((show) => show.restoreDisplay.mockClear())
+
+            release({ state: "editing", position: 1, slides: 3 })
+            await vi.advanceTimersByTimeAsync(100)
+
+            expect(h.sent.mock.calls.some((c) => c[0] === "PRESENTATION_STATE")).toBe(false)
+            expect(aot(true)).toBe(0)
+            expect(h.instances.every((show) => show.restoreDisplay.mock.calls.length === 0)).toBe(true)
+        } finally {
+            vi.useRealTimers()
+        }
     })
 })
 
@@ -970,6 +1076,7 @@ describe("polls belong to their launch", () => {
     })
 
     it("a poll scheduled by one launch does nothing once another launch began, and only the owner of the handoff can release it", async () => {
+        h.stopKeepsShowing = true
         const { startSlideshow, presentationControl } = await load()
         await startSlideshow({ path: "a.pptx", program: "PowerPoint", token: "tA", outputId: "out1" })
         await startSlideshow({ path: "b.pptx", program: "PowerPoint", token: "tB", outputId: "out1" })
@@ -977,7 +1084,7 @@ describe("polls belong to their launch", () => {
         h.sent.mockClear()
 
         // a step of the new launch polls with the new launch's serial and publishes under its token
-        await presentationControl({ action: "next" })
+        await presentationControl({ action: "next", token: "tB" })
         await vi.waitFor(() => expect(h.sent.mock.calls.some((c) => c[1]?.token === "tB" && c[1]?.id === "b.pptx")).toBe(true))
         expect(h.sent.mock.calls.some((c) => c[1]?.token === "tA")).toBe(false)
     })
@@ -1245,13 +1352,13 @@ describe("transitions and the end screen", () => {
             const positions = [0, 0, 0, 2]
             show.stat.mockImplementation(async () => ({ state: "viewing", position: positions.length > 1 ? positions.shift() : positions[0], slides: 5 }))
             // the last poll saw a transition
-            await presentationControl({ action: "next" })
+            await presentationControl({ action: "next", token: "t1" })
             expect(show.next).toHaveBeenCalledTimes(1)
             await vi.advanceTimersByTimeAsync(100)
 
-            const first = presentationControl({ action: "next" })
+            const first = presentationControl({ action: "next", token: "t1" })
             // more presses while it waits collapse into the held one
-            const more = [presentationControl({ action: "next" }), presentationControl({ action: "next" })]
+            const more = [presentationControl({ action: "next", token: "t1" }), presentationControl({ action: "next", token: "t1" })]
             await vi.advanceTimersByTimeAsync(100)
             expect(show.next).toHaveBeenCalledTimes(1)
             await vi.advanceTimersByTimeAsync(600)
@@ -1268,7 +1375,7 @@ describe("transitions and the end screen", () => {
         await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
         const before = h.instances[0].stat.mock.calls.length
 
-        await presentationControl({ action: "next" })
+        await presentationControl({ action: "next", token: "t1" })
 
         expect(h.instances[0].next).toHaveBeenCalledTimes(1)
         expect(h.instances[0].stat.mock.calls.length).toBe(before)
@@ -1281,11 +1388,11 @@ describe("transitions and the end screen", () => {
             await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
             const show = h.instances[0]
             show.stat.mockImplementation(async () => ({ state: "viewing", position: 0, slides: 5 }))
-            await presentationControl({ action: "next" })
+            await presentationControl({ action: "next", token: "t1" })
             await vi.advanceTimersByTimeAsync(100)
             show.next.mockClear()
 
-            const held = presentationControl({ action: "next" })
+            const held = presentationControl({ action: "next", token: "t1" })
             await vi.advanceTimersByTimeAsync(3000)
             await held
 
@@ -1313,11 +1420,11 @@ describe("starting flag", () => {
         h.construct = () => {
             throw new Error("boom")
         }
-        await startSlideshow({ path: "deck.pptx", program: "PowerPoint" })
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
         expect(h.instances).toHaveLength(0)
 
         h.construct = undefined
-        await startSlideshow({ path: "deck.pptx", program: "PowerPoint" })
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
         expect(h.instances).toHaveLength(1)
     })
 
@@ -1329,7 +1436,7 @@ describe("starting flag", () => {
         await startSlideshow({ path: "deck.pptx", program: undefined as any })
         expect(h.instances).toHaveLength(1)
 
-        await startSlideshow({ path: "deck.pptx", program: "PowerPoint" })
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
         expect(h.instances).toHaveLength(2)
     })
 })

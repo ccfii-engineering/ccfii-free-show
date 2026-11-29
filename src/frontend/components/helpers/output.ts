@@ -152,7 +152,8 @@ export function setOutput(type: string, data: any, toggle = false, outputId = ""
             }
 
             if (type === "slide" && data === null && output.out?.slide?.type === "ppt") {
-                sendMain(Main.PRESENTATION_CONTROL, { action: "stop" })
+                // the deck of this output's launch only
+                sendMain(Main.PRESENTATION_CONTROL, { action: "stop", token: output.out?.slide?.launchToken })
             }
 
             if (type === "background") {

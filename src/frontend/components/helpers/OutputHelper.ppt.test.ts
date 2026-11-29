@@ -131,13 +131,18 @@ describe("PowerPoint controller steps through OutputHelper", () => {
             setOutputs({ output: deckOutput } as any)
         })
 
+        it("sends the launch token with every step, so a step for another launch can be dropped", () => {
+            OutputHelper.stepLiveDeck("next")
+            expect(mocks.sendMain).toHaveBeenCalledWith("PRESENTATION_CONTROL", { action: "next", token: "t1" })
+        })
+
         it("steps the live deck once while a hymn is selected, and the projector and the project stay untouched", () => {
             expect(OutputHelper.stepLiveDeck("next")).toBe(true)
             expect(OutputHelper.stepLiveDeck("previous")).toBe(true)
 
             expect(mocks.sendMain.mock.calls).toEqual([
-                ["PRESENTATION_CONTROL", { action: "next" }],
-                ["PRESENTATION_CONTROL", { action: "previous" }]
+                ["PRESENTATION_CONTROL", { action: "next", token: "t1" }],
+                ["PRESENTATION_CONTROL", { action: "previous", token: "t1" }]
             ])
             expect(mocks.openProjectItem).not.toHaveBeenCalled()
             expect(mocks.setOutput).not.toHaveBeenCalled()

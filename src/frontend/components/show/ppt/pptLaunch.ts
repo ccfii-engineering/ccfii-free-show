@@ -12,7 +12,8 @@ export interface LaunchEffects {
     /** the first active output: PowerPoint is placed on its display and the ppt slide goes only there */
     targetOutput(): string
     start(request: { path: string; program: string; token: string; outputId: string }): void
-    stop(): void
+    /** stop the deck of this launch (the token is sent along: another launch's deck is never touched) */
+    stop(token: string): void
     /** put the ppt slide (carrying the launch token) on the target output only */
     showSlide(path: string, name: string, token: string, outputId: string): void
     clearBackground(outputId: string): void
@@ -87,7 +88,7 @@ export function createPptLaunch(fx: LaunchEffects, options: LaunchOptions = {}):
             if (phase !== "booting") return
             timer = null
             fx.alert("The presentation app did not start in time. Try again, or open the file in PowerPoint first.")
-            fx.stop()
+            fx.stop(token)
             fx.resetState()
             token = ""
             setPhase("idle")
@@ -101,7 +102,7 @@ export function createPptLaunch(fx: LaunchEffects, options: LaunchOptions = {}):
         // at all (an unknown or ended token) Electron is asked to stop that show. While another launch runs a stray state is just
         // ignored (Electron never publishes live for a session that ended).
         if (isPptLive(data) && (!token || data.token !== token || data.id !== path || phase === "idle")) {
-            if (phase === "idle") fx.stop()
+            if (phase === "idle") fx.stop(data.token)
             return false
         }
         // every other state must belong to the current launch
@@ -141,6 +142,7 @@ export function createPptLaunch(fx: LaunchEffects, options: LaunchOptions = {}):
     function cancel() {
         if (phase === "idle" && !token) return
         const before = phase
+        const old = token
         stopTimer()
         token = ""
         target = ""
@@ -148,7 +150,7 @@ export function createPptLaunch(fx: LaunchEffects, options: LaunchOptions = {}):
         fx.resetState()
         // a deck that is starting or running is stopped: PowerPoint is fullscreen on the projector, and replacing the slide or
         // clearing the output must not leave it there
-        if (before !== "idle") fx.stop()
+        if (before !== "idle") fx.stop(old)
     }
 
     return {

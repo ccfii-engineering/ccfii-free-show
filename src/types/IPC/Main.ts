@@ -231,7 +231,7 @@ export interface MainSendPayloads {
     [Main.CAPTURE_SLIDE]: { output: { [key: string]: Output }; resolution: Resolution }
     [Main.LIBREOFFICE_CONVERT]: { type: string }
     [Main.START_SLIDESHOW]: { path: string; program: string; token?: string; outputId?: string }
-    [Main.PRESENTATION_CONTROL]: { action: string }
+    [Main.PRESENTATION_CONTROL]: { action: string; /** the launch the action is for: a step of another launch is dropped */ token?: string }
     [Main.START]: { ports: { [key: string]: number }; max: number; disabled: { [key: string]: boolean }; data: { [key: string]: ServerData } }
     [Main.SERVER_DATA]: { [key: string]: any }
     [Main.WEBSOCKET_START]: number

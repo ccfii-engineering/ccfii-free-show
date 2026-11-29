@@ -46,7 +46,7 @@ export class OutputHelper {
         })
         if (!outputId) return false
 
-        sendMain(Main.PRESENTATION_CONTROL, { action: direction })
+        sendMain(Main.PRESENTATION_CONTROL, { action: direction, token: state.token })
         return true
     }
 
@@ -117,7 +117,7 @@ export class OutputHelper {
         if (!this.deckTakesStep(outputId)) return false
 
         // a held key must not keep stepping the deck
-        if (!repeat) sendMain(Main.PRESENTATION_CONTROL, { action: next ? "next" : "previous" })
+        if (!repeat) sendMain(Main.PRESENTATION_CONTROL, { action: next ? "next" : "previous", token: get(presentationData)?.token })
         return true
     }
 
