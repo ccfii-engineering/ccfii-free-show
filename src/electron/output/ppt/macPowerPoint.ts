@@ -1,6 +1,7 @@
 import { execFile } from "child_process"
 import fs from "fs"
 import path from "path"
+import { writeSlideImage } from "./deckCopy"
 import { getPdfContainerRoot } from "./pdfContainer"
 
 // Our own PowerPoint connector for macOS. The slideshow package's Mac connector cannot be used: its open() fails, its START and STAT
@@ -251,8 +252,10 @@ export class MacPowerPoint {
      * match the visible slides, ends the pictures ("exports disabled"): the show and the remote work without them, nothing is shown
      * to the operator.
      */
-    exportSlide?: (index: number, file: string) => Promise<void> = async (index, file) => {
+    exportSlide?: (index: number, file: string, isActive?: () => boolean) => Promise<void> = async (index, file, isActive = () => true) => {
         if (this.picturesOff) throw "exports disabled"
+        // the session is over (Stop, Clear, another launch): nothing is made for it
+        if (!isActive()) throw "no picture"
         try {
             const pages = await this.ensurePdf()
             const { file: pdf, pageOf } = pages
@@ -260,8 +263,8 @@ export class MacPowerPoint {
             const page = pageOf[index - 1]
             if (page === undefined) throw "no picture"
             const png = await this.options.renderPage!(pdf, page)
-            await fs.promises.mkdir(path.dirname(file), { recursive: true })
-            await fs.promises.writeFile(file, png)
+            // a picture that finishes after Clear is discarded, and the cleaned-up folder is never created again
+            if (!(await writeSlideImage(file, png, isActive))) throw "no picture"
         } catch (err) {
             // a hidden slide has no picture, the others are not affected
             if (err === "no picture") throw err

@@ -32,9 +32,13 @@ export class SlideImages {
         // background exports wait for this (no step for a while), the first pictures made before the show do not
         private canExport: () => boolean = () => true,
         private retryMs = 500,
-        // after an export was cancelled (the renderer stayed busy through every retry) the pictures wait for this before the next try
-        private waitForIdle: () => Promise<void> = () => Promise.resolve()
+        // after an export was cancelled (the renderer stayed busy through every retry) the pictures wait for this before the next try;
+        // stop() aborts the signal, which ends the wait and removes whatever it registered
+        private waitForIdle: (signal: AbortSignal) => Promise<void> = () => Promise.resolve()
     ) {}
+
+    // aborted by stop(): the waits of this session end with it
+    private session = new AbortController()
 
     setSlides(count: number) {
         if (count === this.slides) return
@@ -66,6 +70,7 @@ export class SlideImages {
 
     stop() {
         this.stopped = true
+        this.session.abort()
         this.files.clear()
     }
 
@@ -100,7 +105,7 @@ export class SlideImages {
                     continue
                 }
                 // no retry storm: after a cancelled export nothing more is tried until the renderer is idle
-                if (await this.exportOne(index)) await this.waitForIdle()
+                if (await this.exportOne(index)) await this.waitForIdle(this.session.signal)
             }
         } finally {
             this.running = false

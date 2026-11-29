@@ -28,11 +28,39 @@ function acquire(priority: boolean): Promise<() => void> {
     })
 }
 
-/** Resolves when no job holds the slot and none waits for it (at once when that is already so). Nothing is polled. */
-export function waitForRendererIdle(): Promise<void> {
-    if (!busy && !waiting.length) return Promise.resolve()
-    return new Promise((resolve) => idleWaiters.push(resolve))
+/** The least pause after a preview gave up because the renderer's slot is taken outside the scheduler. */
+export const RENDERER_RETRY_DELAY_MS = 5000
+
+/**
+ * Resolves once the scheduler is idle (no job holds the slot, none waits) and then `minDelayMs` more: the busy error comes from PDF.js
+ * being occupied outside the scheduler's lock, so an idle scheduler says nothing about the renderer and a retry must never follow at
+ * once. Nothing is polled. `signal` ends the wait (resolving it) and removes its idle listener and timer.
+ */
+export function waitForRendererIdle(signal?: AbortSignal, minDelayMs: number = RENDERER_RETRY_DELAY_MS): Promise<void> {
+    return new Promise((resolve) => {
+        if (signal?.aborted) return resolve()
+        let timer: NodeJS.Timeout | undefined
+        let done = false
+        const finish = () => {
+            if (done) return
+            done = true
+            clearTimeout(timer)
+            const index = idleWaiters.indexOf(onIdle)
+            if (index !== -1) idleWaiters.splice(index, 1)
+            signal?.removeEventListener("abort", finish)
+            resolve()
+        }
+        const onIdle = () => {
+            if (!done) timer = setTimeout(finish, minDelayMs)
+        }
+        signal?.addEventListener("abort", finish, { once: true })
+        if (!busy && !waiting.length) onIdle()
+        else idleWaiters.push(onIdle)
+    })
 }
+
+/** waits for the renderer that are still registered (tests) */
+export const pendingIdleWaiters = () => idleWaiters.length
 
 function abortError() {
     const error = new Error("Import cancelled")

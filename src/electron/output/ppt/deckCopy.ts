@@ -69,8 +69,44 @@ export function getSlideImageFolder(token: string, root: string = os.tmpdir()) {
     return path.join(getDeckCopyFolder(root), "images-" + (safeCopyToken(token) || "x"))
 }
 
+// picture writes that are running: a cleanup waits for them, so a write and a cleanup never run against each other
+const imageWrites = new Set<Promise<unknown>>()
+
+/**
+ * Write one slide picture. `isActive` says whether the session that rendered it still lives (Stop, Clear and a new launch end it before
+ * their cleanup starts). The PNG goes to a temporary name and is renamed into place only when the session is still active and the folder
+ * still exists: a picture that finishes after Clear is discarded and a cleaned-up folder is never created again. false = discarded.
+ */
+export function writeSlideImage(file: string, png: Buffer, isActive: () => boolean): Promise<boolean> {
+    if (!isActive()) return Promise.resolve(false)
+    const dir = path.dirname(file)
+    const temp = path.join(dir, `.${path.basename(file)}.${process.pid}.${Date.now()}.tmp`)
+    const write = (async () => {
+        try {
+            await fs.promises.mkdir(dir, { recursive: true })
+            await fs.promises.writeFile(temp, png)
+            if (!isActive()) return false
+            await fs.promises.rename(temp, file)
+            return true
+        } catch (err) {
+            // the folder is gone (cleaned up meanwhile): nothing to keep
+            if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return false
+            throw err
+        } finally {
+            // after a rename the temporary name no longer exists
+            await fs.promises.unlink(temp).catch(() => {})
+        }
+    })()
+    imageWrites.add(write)
+    const forget = () => imageWrites.delete(write)
+    write.then(forget, forget)
+    return write
+}
+
 /** Delete the picture folders except the one of `keepToken`. Only real folders with our name directly in our folder are touched. */
 export async function cleanupSlideImages(keepToken: string = "", root: string = os.tmpdir()) {
+    // a picture that is being written finishes (and discards itself, its session is over) before the folder goes
+    await Promise.allSettled([...imageWrites])
     const folder = getDeckCopyFolder(root)
     let names: string[] = []
     try {

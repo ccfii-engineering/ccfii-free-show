@@ -324,6 +324,39 @@ describe("state updates", () => {
         })
     }
 
+    for (const platform of ["win32", "darwin"]) {
+        it(`${platform}: a Next pressed late in a fade, while the re-poll waits, is held until the position is stable (not swallowed)`, async () => {
+            vi.useFakeTimers()
+            try {
+                h.platform = platform
+                h.stat = { state: "viewing", position: 2, slides: 4 }
+                const { startSlideshow, presentationControl } = await load()
+                await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
+                const show = h.instances[0]
+                // the fade after the first step lasts 2.4 s
+                const start = Date.now()
+                show.stat.mockImplementation(async () => ({ state: "viewing", slides: 4, position: Date.now() - start < 2400 ? 0 : 3 }))
+                h.sent.mockClear()
+
+                await presentationControl({ action: "next", token: "t1" })
+                expect(show.next).toHaveBeenCalledTimes(1)
+
+                // 2.1 s in, still inside the fade: the position 0 the re-poll read is what the guard sees, so this press waits
+                await vi.advanceTimersByTimeAsync(2100)
+                expect(states()).toEqual([])
+                const second = presentationControl({ action: "next", token: "t1" })
+                await vi.advanceTimersByTimeAsync(100)
+                expect(show.next).toHaveBeenCalledTimes(1)
+
+                await vi.advanceTimersByTimeAsync(600)
+                await second
+                expect(show.next).toHaveBeenCalledTimes(2)
+            } finally {
+                vi.useRealTimers()
+            }
+        })
+    }
+
     it("stops asking after 2.5 s when the position stays 0, publishes what it has and goes back to the normal cadence", async () => {
         vi.useFakeTimers()
         try {

@@ -3,6 +3,7 @@ import os from "os"
 import path from "path"
 import vm from "vm"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { cleanupSlideImages } from "./deckCopy"
 import { MacPowerPoint } from "./macPowerPoint"
 import { getPdfContainerRoot } from "./pdfContainer"
 
@@ -271,6 +272,75 @@ describe("MacPowerPoint slide pictures", () => {
         }) as any
         return { exec, calls }
     }
+
+    it("Clear during a render: the finished picture is discarded, the cleaned-up folder is not created again and no file is left", async () => {
+        const base = home()
+        const { exec } = exporter(true)
+        const root = path.join(base, "tmp")
+        const folder = path.join(root, "freeshow-ppt", "images-t1")
+        const file = path.join(folder, "slide-2.png")
+        let finishRender!: (png: Buffer) => void
+        const renderPage = vi.fn(() => new Promise<Buffer>((resolve) => (finishRender = resolve)))
+        const mac = new MacPowerPoint(exec, { token: "t1", renderPage, countPages: async () => 4, home: base })
+        mac["target"] = "/tmp/freeshow-ppt/Se\u00f1or Deck (FreeShow t1).pptx"
+        fs.mkdirSync(folder, { recursive: true })
+        let active = true
+
+        const exportDone = expect(mac.exportSlide!(2, file, () => active)).rejects.toBe("no picture")
+        // wait until the render is in flight
+        for (let i = 0; i < 50 && !renderPage.mock.calls.length; i++) await new Promise((resolve) => setTimeout(resolve, 10))
+        expect(renderPage).toHaveBeenCalled()
+
+        // Clear: the session ends first, then the folder goes
+        active = false
+        await cleanupSlideImages("", root)
+        expect(fs.existsSync(folder)).toBe(false)
+
+        finishRender(Buffer.from("PNG"))
+        await exportDone
+        expect(fs.existsSync(folder)).toBe(false)
+        expect(fs.readdirSync(path.join(root, "freeshow-ppt"))).toEqual([])
+    })
+
+    it("Clear while the picture is being written: the cleanup waits for the write, which discards itself", async () => {
+        const base = home()
+        const { exec } = exporter(true)
+        const root = path.join(base, "tmp")
+        const folder = path.join(root, "freeshow-ppt", "images-t1")
+        const file = path.join(folder, "slide-2.png")
+        const mac = new MacPowerPoint(exec, { token: "t1", renderPage: async () => Buffer.from("PNG"), countPages: async () => 4, home: base })
+        mac["target"] = "/tmp/freeshow-ppt/Se\u00f1or Deck (FreeShow t1).pptx"
+        let active = true
+        // Clear happens as the temporary file is written, before the write's last check
+        const writeFile = fs.promises.writeFile
+        vi.spyOn(fs.promises, "writeFile").mockImplementation(async (...args: Parameters<typeof writeFile>) => {
+            await writeFile(...args)
+            active = false
+            // the cleanup starts while the write is still running: it must wait for it
+            cleanup = cleanupSlideImages("", root)
+        })
+        let cleanup: Promise<void> = Promise.resolve()
+        fs.mkdirSync(folder, { recursive: true })
+
+        await expect(mac.exportSlide!(2, file, () => active)).rejects.toBe("no picture")
+        await cleanup
+
+        expect(fs.existsSync(folder)).toBe(false)
+    })
+
+    it("a picture of a live session is written under its final name with no temporary file left", async () => {
+        const base = home()
+        const { exec } = exporter(true)
+        const folder = path.join(base, "tmp", "freeshow-ppt", "images-t1")
+        const file = path.join(folder, "slide-2.png")
+        const mac = new MacPowerPoint(exec, { token: "t1", renderPage: async () => Buffer.from("PNG"), countPages: async () => 4, home: base })
+        mac["target"] = "/tmp/freeshow-ppt/Se\u00f1or Deck (FreeShow t1).pptx"
+
+        await mac.exportSlide!(2, file, () => true)
+
+        expect(fs.readdirSync(folder)).toEqual(["slide-2.png"])
+        expect(fs.readFileSync(file, "utf8")).toBe("PNG")
+    })
 
     it("saves the deck as a PDF in PowerPoint's container with argv items only, then renders the page", async () => {
         const base = home()

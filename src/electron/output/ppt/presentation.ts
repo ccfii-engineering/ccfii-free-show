@@ -47,7 +47,7 @@ interface Deck {
     /** macOS: move the slide show window onto a display (the show starts fullscreen on the display PowerPoint chooses) */
     placeShow?(rect: { x: number; y: number; width: number; height: number }): Promise<unknown>
     /** export slide `index` (1 based) as a PNG file, when nothing else waits for the connector */
-    exportSlide?(index: number, file: string): Promise<void>
+    exportSlide?(index: number, file: string, isActive?: () => boolean): Promise<void>
     /** macOS boot: only what is needed before START (PowerPoint's PDF export, short timeout), never page rendering */
     prepareSlideImages?(): Promise<void>
     /** an export is running now (it can delay other requests) */
@@ -111,16 +111,19 @@ function ensureSlideImages(show: Deck, slides: number) {
     if (!show.exportSlide) return null
     if (!slideImages) {
         const token = launchToken
-        slideImages = new SlideImages(
+        const images: SlideImages = new SlideImages(
             getSlideImageFolder(token),
-            (index, file) => show.exportSlide!(index, file),
+            // the session lives while this SlideImages is the current one (Stop, Clear and a new launch replace or end it)
+            (index, file) => show.exportSlide!(index, file, () => slideImages === images && token === launchToken),
             () => {
                 if (token === launchToken) republishImages()
             },
             () => imagesAllowed && Date.now() - lastActivityAt >= 3000,
             undefined,
-            waitForRendererIdle
+            // cancellable: Stop and Clear end a wait that is still running
+            (signal) => waitForRendererIdle(signal)
         )
+        slideImages = images
     }
     slideImages.setSlides(slides)
     return slideImages
@@ -658,6 +661,13 @@ let lastStepAt = 0
 // the last step or show start: background pictures wait 3 s after it
 let lastActivityAt = 0
 
+/** The position exactly as PowerPoint reported it (0 inside a transition), kept for the navigation guard (waitForStablePosition). */
+function recordRawPosition(stat: any) {
+    const raw = stat.position === null || stat.position === undefined ? null : Number(stat.position)
+    lastRawPosition = raw
+    return raw
+}
+
 /**
  * What PowerPoint reports while viewing: the end screen (position slides + 1 or State 5, or a null position) is `ended`, and
  * position 0 is a transition (about 1.7 s long) that keeps the last known position for display.
@@ -666,8 +676,7 @@ export function normalizeStat(stat: any) {
     if (!stat || stat.state !== "viewing") return stat
 
     const slides = Number(stat.slides)
-    const raw = stat.position === null || stat.position === undefined ? null : Number(stat.position)
-    lastRawPosition = raw
+    const raw = recordRawPosition(stat)
     if (stat.ended === true || raw === null || (Number.isFinite(slides) && slides > 0 && raw > slides)) return { ...stat, position: null, ended: true, transitioning: false }
     if (raw === 0 || stat.transitioning === true) return { ...stat, position: lastKnownPosition, transitioning: true }
 
@@ -884,6 +893,9 @@ const inTransition = (stat: any) => stat?.state === "viewing" && stat.ended !== 
 // every 150 ms, at most 2.5 s, until the position is a slide again. Answers that fail or a session that ended end the wait.
 async function settleAfterStep(show: Deck, first: any, session: number, serial: number) {
     let stat = first
+    // Only the publish waits for the fade. What the navigation guard reads is recorded at once, as before: a Next pressed during the fade
+    // must still see position 0 and be held, or PowerPoint swallows it.
+    if (stat?.state === "viewing") recordRawPosition(stat)
     const deadline = Date.now() + 2500
     while (inTransition(stat) && Date.now() < deadline) {
         await sleep(150)
@@ -895,6 +907,7 @@ async function settleAfterStep(show: Deck, first: any, session: number, serial: 
         } catch {
             return stat
         }
+        if (session === generation && serial === launchSerial && stat?.state === "viewing") recordRawPosition(stat)
     }
     return stat
 }

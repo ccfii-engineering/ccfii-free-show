@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest"
-import { runPreviewWithRendererLock, runWithRendererLock, waitForRendererIdle } from "./pdfRenderScheduler"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { pendingIdleWaiters, RENDERER_RETRY_DELAY_MS, runPreviewWithRendererLock, runWithRendererLock, waitForRendererIdle } from "./pdfRenderScheduler"
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 5))
 const gate = () => {
@@ -107,19 +107,76 @@ describe("PDF render scheduler", () => {
         expect(otherCalls).toBe(1)
     })
 
-    it("tells when the slot is idle: at once when free, after the import and the waiting previews otherwise", async () => {
-        await waitForRendererIdle()
-
+    it("tells when the slot is idle: after the import and the waiting previews, then the minimum pause", async () => {
         const importing = gate()
         const events: string[] = []
         const imported = runWithRendererLock(undefined, async () => void (await importing.promise))
         const preview = runPreviewWithRendererLock(async () => void events.push("preview"))
-        const idle = waitForRendererIdle().then(() => events.push("idle"))
+        const idle = waitForRendererIdle(undefined, 20).then(() => events.push("idle"))
         await tick()
         expect(events).toEqual([])
 
         importing.open()
         await Promise.all([imported, preview, idle])
         expect(events).toEqual(["preview", "idle"])
+    })
+
+    describe("busy outside the lock", () => {
+        afterEach(() => vi.useRealTimers())
+
+        it("an idle scheduler gives no immediate retry: the wait lasts the minimum pause", async () => {
+            vi.useFakeTimers()
+            let done = false
+            void waitForRendererIdle().then(() => (done = true))
+            await vi.advanceTimersByTimeAsync(RENDERER_RETRY_DELAY_MS - 1)
+            expect(done).toBe(false)
+            await vi.advanceTimersByTimeAsync(1)
+            expect(done).toBe(true)
+        })
+
+        it("a busy scheduler adds its own time: the pause starts when it turns idle", async () => {
+            vi.useFakeTimers()
+            const importing = gate()
+            const imported = runWithRendererLock(undefined, async () => void (await importing.promise))
+            let done = false
+            void waitForRendererIdle().then(() => (done = true))
+            await vi.advanceTimersByTimeAsync(RENDERER_RETRY_DELAY_MS * 2)
+            expect(done).toBe(false)
+
+            importing.open()
+            await imported
+            await vi.advanceTimersByTimeAsync(RENDERER_RETRY_DELAY_MS - 1)
+            expect(done).toBe(false)
+            await vi.advanceTimersByTimeAsync(1)
+            expect(done).toBe(true)
+        })
+
+        it("an aborted wait ends at once and leaves no listener behind (idle waiter, timer or abort listener)", async () => {
+            vi.useFakeTimers()
+            const importing = gate()
+            const imported = runWithRendererLock(undefined, async () => void (await importing.promise))
+            const controller = new AbortController()
+            const waiting = waitForRendererIdle(controller.signal)
+            expect(pendingIdleWaiters()).toBe(1)
+
+            controller.abort()
+            await waiting
+            expect(pendingIdleWaiters()).toBe(0)
+
+            // an abort during the pause after idle clears the timer too
+            importing.open()
+            await imported
+            const second = new AbortController()
+            const pausing = waitForRendererIdle(second.signal)
+            expect(vi.getTimerCount()).toBe(1)
+            second.abort()
+            await pausing
+            expect(vi.getTimerCount()).toBe(0)
+            expect(pendingIdleWaiters()).toBe(0)
+
+            // an already aborted signal never registers anything
+            await waitForRendererIdle(second.signal)
+            expect(pendingIdleWaiters()).toBe(0)
+        })
     })
 })

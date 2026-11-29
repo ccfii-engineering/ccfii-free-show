@@ -11,7 +11,11 @@ export const SLIDE_PICTURE_WIDTH = 960
 async function withPdfJob<T>(pdfPath: string, use: (jobId: string, pageCount: number) => Promise<T>): Promise<T> {
     const jobId = "ppt-" + uid(12)
     const open = await requestToMainResult(ToMain.PDF_RENDER_OPEN, { jobId, pdfPath }, { timeoutMs: 30_000 })
-    if (open.status !== "success" || !open.data) throw new Error(open.status === "error" ? open.error?.message || "Could not open the PDF" : "PDF open " + open.status)
+    if (open.status !== "success" || !open.data) {
+        // an open that timed out here can still finish in the renderer and keep the slot: close it by its id (nothing happens when it never began)
+        await requestToMainResult(ToMain.PDF_RENDER_CLOSE, { jobId }, { timeoutMs: 15_000 }).catch(() => {})
+        throw new Error(open.status === "error" ? open.error?.message || "Could not open the PDF" : "PDF open " + open.status)
+    }
     try {
         return await use(jobId, open.data.pageCount)
     } finally {

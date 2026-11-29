@@ -176,6 +176,53 @@ describe("SlideImages when the renderer stays busy", () => {
     })
 })
 
+describe("SlideImages waits are cancellable", () => {
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 10))
+
+    it("stop() during the wait for an idle renderer aborts the wait and the pump ends without another try", async () => {
+        const attempts: number[] = []
+        let signal: AbortSignal | undefined
+        const listeners = { added: 0, removed: 0 }
+        const waits = vi.fn(
+            (given: AbortSignal) =>
+                new Promise<void>((resolve) => {
+                    signal = given
+                    listeners.added++
+                    given.addEventListener(
+                        "abort",
+                        () => {
+                            listeners.removed++
+                            resolve()
+                        },
+                        { once: true }
+                    )
+                })
+        )
+        const images = new SlideImages(
+            "/tmp/x/images-a",
+            async (index) => {
+                attempts.push(index)
+                throw "export cancelled"
+            },
+            () => {},
+            () => true,
+            1,
+            waits
+        )
+        images.setSlides(3)
+        await settle()
+        expect(listeners.added).toBe(1)
+        expect(signal?.aborted).toBe(false)
+
+        images.stop()
+        await settle()
+        expect(signal?.aborted).toBe(true)
+        expect(listeners.removed).toBe(1)
+        // the session ended: no further export is tried
+        expect(attempts).toEqual([1])
+    })
+})
+
 describe("reading and cleaning up pictures", () => {
     let root = ""
     beforeAll(() => {
