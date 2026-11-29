@@ -5,6 +5,7 @@ import { MAIN, OUTPUT } from "../../../types/Channels"
 import type { Output } from "../../../types/Output"
 import { OutputHelper } from "../OutputHelper"
 import { setOutputAlwaysOnTop } from "./OutputAlwaysOnTop"
+import { isOutputHandedOff } from "./OutputHandoff"
 import { OutputBounds } from "./OutputBounds"
 
 export class OutputVisibility {
@@ -43,7 +44,9 @@ export class OutputVisibility {
         const windowNotCoveringMain = this.amountCovered(bounds, mainWindow!.getBounds()) < 0.5
 
         if (state === true && (force || window.isAlwaysOnTop() === false || windowNotCoveringMain)) {
-            this.showWindow(window, output.alwaysOnTop !== false)
+            // handed off to a live PowerPoint deck: stay below it, the restore at the end of the show applies the configured value
+            if (isOutputHandedOff(output.id)) this.showWindow(window, false, false)
+            else this.showWindow(window, output.alwaysOnTop !== false)
 
             OutputHelper.Bounds.updateBounds({ id: output.id, bounds })
             return true
@@ -123,12 +126,12 @@ export class OutputVisibility {
     // https://github.com/electron/electron/issues/1415
     // https://github.com/electron/electron/issues/1054
 
-    static showWindow(window: BrowserWindow, alwaysOnTop = true) {
+    static showWindow(window: BrowserWindow, alwaysOnTop = true, moveTop = true) {
         if (!window || window.isDestroyed()) return
 
         window.showInactive()
         if (alwaysOnTop) setOutputAlwaysOnTop(window, true)
-        window.moveTop()
+        if (moveTop) window.moveTop()
     }
 
     static hideWindow(window: BrowserWindow, data: Output | null = null) {

@@ -849,6 +849,53 @@ describe("one way sessions", () => {
         }
     })
 
+    it("cleans up a stray show at most 3 times, then alerts once and stops polling", async () => {
+        vi.useFakeTimers()
+        try {
+            const { startSlideshow } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+            const show = h.instances[0]
+            show.stat.mockResolvedValue({ state: "editing", position: 1, slides: 3 })
+            await vi.advanceTimersByTimeAsync(5000)
+            // PowerPoint keeps reporting viewing and does not obey Stop
+            h.stopKeepsShowing = true
+            show.stat.mockResolvedValue({ state: "viewing", position: 1, slides: 3 })
+            show.stop.mockClear()
+            h.sent.mockClear()
+
+            await vi.advanceTimersByTimeAsync(60000)
+
+            expect(show.stop).toHaveBeenCalledTimes(3)
+            const alerts = h.sent.mock.calls.filter((c) => c[0] === "ALERT" && String(c[1]).includes("still showing the old deck; close it on the PC"))
+            expect(alerts).toHaveLength(1)
+            // no more polling of that session
+            const calls = show.stat.mock.calls.length
+            await vi.advanceTimersByTimeAsync(30000)
+            expect(show.stat.mock.calls.length).toBe(calls)
+            expect(liveStates()).toEqual([])
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it("alerts when the connector dies during Stop, and FreeShow still goes back on top", async () => {
+        vi.useFakeTimers()
+        try {
+            const { startSlideshow, presentationControl } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+            h.instances[0].stop.mockRejectedValue("connector stopped")
+            h.instances[0].stat.mockRejectedValue("connector stopped")
+
+            await presentationControl({ action: "stop" })
+            await vi.advanceTimersByTimeAsync(2000)
+
+            expect(h.sent.mock.calls.some((c) => c[0] === "ALERT" && String(c[1]).includes("may still be on the projector; press Esc on the PC"))).toBe(true)
+            expect(aot(true)).toEqual(["out1"])
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
     it("a show that ended by itself cannot become live again either", async () => {
         vi.useFakeTimers()
         try {

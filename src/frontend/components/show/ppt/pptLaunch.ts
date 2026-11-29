@@ -166,6 +166,9 @@ let active: PptLaunch | null = null
 export function setActivePptLaunch(launch: PptLaunch | null) {
     active = launch
 }
+export function isPptLaunchBooting() {
+    return active?.phase() === "booting"
+}
 export function cancelPptLaunch() {
     active?.cancel()
 }
@@ -176,4 +179,12 @@ export function cancelPptLaunchUnless(path: string) {
 /** Clear and Clear all stop a deck by what runs, not by what the output shows: a ppt slide on the output, or a live presentation state. */
 export function deckNeedsStop(outputShowsPpt: boolean, presentationData: unknown) {
     return outputShowsPpt || isPptLive(presentationData)
+}
+
+/**
+ * A slide written to these outputs affects the deck only when one of them shows the deck right now (the projector), or a launch is
+ * still booting and nothing is on an output yet. A slide for a second screen leaves the deck alone.
+ */
+export function slideAffectsDeck(outputsData: { [id: string]: any }, targetIds: string[], launchBooting: boolean) {
+    return launchBooting || targetIds.some((id) => outputsData?.[id]?.out?.slide?.type === "ppt")
 }

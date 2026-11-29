@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { createPptLaunch, deckNeedsStop } from "./pptLaunch"
+import { createPptLaunch, deckNeedsStop, slideAffectsDeck } from "./pptLaunch"
 
 function setup(outputs: string[] = ["A"]) {
     let counter = 0
@@ -197,5 +197,16 @@ describe("pptLaunch", () => {
         t.launch.onState(state("t2"))
         expect(t.fx.showSlide).toHaveBeenCalledTimes(1)
         expect(t.launch.phase()).toBe("onAir")
+    })
+
+    it("a slide for a second screen leaves the deck alone, a slide for the projector stops it", () => {
+        const outputs = { projector: { out: { slide: { type: "ppt", id: "deck.pptx" } } }, second: { out: {} } }
+        expect(slideAffectsDeck(outputs, ["second"], false)).toBe(false)
+        expect(slideAffectsDeck(outputs, ["projector"], false)).toBe(true)
+        expect(slideAffectsDeck(outputs, ["second", "projector"], false)).toBe(true)
+        // every output (the default) includes the projector
+        expect(slideAffectsDeck(outputs, Object.keys(outputs), false)).toBe(true)
+        // a launch that is still booting has nothing on an output yet and is still cancelled
+        expect(slideAffectsDeck(outputs, ["second"], true)).toBe(true)
     })
 })

@@ -1,5 +1,5 @@
 import { get } from "svelte/store"
-import { cancelPptLaunch, cancelPptLaunchUnless, deckNeedsStop } from "../show/ppt/pptLaunch"
+import { cancelPptLaunch, cancelPptLaunchUnless, isPptLaunchBooting, slideAffectsDeck } from "../show/ppt/pptLaunch"
 import { uid } from "uid"
 import { OUTPUT } from "../../../types/Channels"
 import { Main } from "../../../types/IPC/Main"
@@ -11,7 +11,7 @@ import { AudioAnalyser } from "../../audio/audioAnalyser"
 import { fadeinAllPlayingAudio, fadeoutAllPlayingAudio } from "../../audio/audioFading"
 import { requestMain, sendMain } from "../../IPC/main"
 import { updateOutputs } from "../../outputState/outputs.svelte"
-import { presentationData, actions, activeProject, activeRename, activeTimers, allOutputs, categories, connections, currentOutputSettings, customMessageCredits, disabledServers, effects, lockedOverlays, media, outputDisplay, outputs, outputSlideCache, outputState, overlays, overlayTimers, playingVideos, projects, scriptures, scriptureSettings, serverData, showsCache, special, stageShows, styles, templates, theme, themes, transitionData, usageLog } from "../../stores"
+import { actions, activeProject, activeRename, activeTimers, allOutputs, categories, connections, currentOutputSettings, customMessageCredits, disabledServers, effects, lockedOverlays, media, outputDisplay, outputs, outputSlideCache, outputState, overlays, overlayTimers, playingVideos, projects, scriptures, scriptureSettings, serverData, showsCache, special, stageShows, styles, templates, theme, themes, transitionData, usageLog } from "../../stores"
 import { trackScriptureUsage } from "../../utils/analytics"
 import { isMainWindow, isOutputWindow, newToast } from "../../utils/common"
 import { translateText } from "../../utils/language"
@@ -135,6 +135,7 @@ export function setOutput(type: string, data: any, toggle = false, outputId = ""
         }
 
         let toggleState = false
+        const deckAffected = type === "slide" && slideAffectsDeck(a, outs, isPptLaunchBooting())
         outs.forEach((id: string, i: number) => {
             const output = a[id]
             if (!output) return
@@ -144,13 +145,13 @@ export function setOutput(type: string, data: any, toggle = false, outputId = ""
             if (!nextOutput.out?.[type]) nextOutput = { ...nextOutput, out: { ...nextOutput.out, [type]: type === "overlays" || type === "effects" ? [] : null } }
             data = clone(inputData)
 
-            // a launch that is not on air yet ends when the slide is cleared or another slide is output
-            if (type === "slide") {
+            // the deck ends when the slide is cleared or other content replaces it, but only on the outputs that show it
+            if (type === "slide" && deckAffected) {
                 if (data?.type === "ppt") cancelPptLaunchUnless(data.id)
                 else cancelPptLaunch()
             }
 
-            if (type === "slide" && data === null && deckNeedsStop(output.out?.slide?.type === "ppt", get(presentationData))) {
+            if (type === "slide" && data === null && output.out?.slide?.type === "ppt") {
                 sendMain(Main.PRESENTATION_CONTROL, { action: "stop" })
             }
 

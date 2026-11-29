@@ -12,6 +12,7 @@ import { getDisplayStatePath, getProjectorDeps } from "./projectorElectron"
 import { clearDisplayState, recoverDisplay, saveDisplayState } from "./displayRecovery"
 import { WinPowerPoint } from "./winPowerPoint"
 import { OutputHelper } from "../OutputHelper"
+import { setOutputHandoff } from "../helpers/OutputHandoff"
 import { OutputValues } from "../helpers/OutputValues"
 
 // PowerPoint only: Keynote is not supported in Controller mode (see common/presentation/keynote.ts)
@@ -130,6 +131,7 @@ async function takeProjector(show: Deck): Promise<boolean> {
     // PowerPoint must be in front of FreeShow's output on the projector
     OutputHelper.getAllOutputs().forEach((output) => {
         if (!choice.outputIds.includes(output.id) || !output.window.isAlwaysOnTop() || alwaysOnTopDisabled.includes(output.id)) return
+        setOutputHandoff(output.id, true)
         OutputValues.updateValue({ id: output.id, key: "alwaysOnTop", value: false })
         alwaysOnTopDisabled.push(output.id)
     })
@@ -142,7 +144,10 @@ function releaseProjector(): Promise<void> {
 
     const ids = alwaysOnTopDisabled
     alwaysOnTopDisabled = []
-    ids.forEach((id) => OutputValues.updateValue({ id, key: "alwaysOnTop", value: true }))
+    ids.forEach((id) => {
+        setOutputHandoff(id, false)
+        OutputValues.updateValue({ id, key: "alwaysOnTop", value: true })
+    })
 
     if (!displayChanged) return Promise.resolve()
     const show = displayShow
@@ -178,6 +183,7 @@ export async function startSlideshow(data: { path: string; program: string; toke
     }
     launchToken = data.token || ""
     sessionState = "booting"
+    strayAttempts = 0
     if (isKeynote(data.program, data.path)) {
         sendToMain(ToMain.ALERT, KEYNOTE_UNSUPPORTED)
         sendClearedState()
@@ -513,7 +519,8 @@ async function confirmShowGone(show: Deck | null) {
         try {
             stat = await withTimeout(show.stat())
         } catch {
-            // the connector is dead or does not answer: there is nothing left to control
+            // the connector is dead or does not answer: nothing can confirm that the show is gone, FreeShow still goes back on top
+            sendToMain(ToMain.ALERT, "PowerPoint may still be on the projector; press Esc on the PC")
             return
         }
         if (stat?.state !== "viewing") return
@@ -531,7 +538,14 @@ async function confirmShowGone(show: Deck | null) {
 }
 
 /** Best effort: stop a show that should not be running and close our copy. FreeShow stays on top. Checked again in 5 s. */
+let strayAttempts = 0
 async function stopStrayShow(show: Deck, session: number) {
+    // at most 3 cleanup attempts per session, then the operator is told once and polling for this session stops (FreeShow stays on top)
+    if (strayAttempts >= 3) {
+        sendToMain(ToMain.ALERT, "PowerPoint is still showing the old deck; close it on the PC")
+        return
+    }
+    strayAttempts++
     try {
         await withTimeout(show.stop())
     } catch {
