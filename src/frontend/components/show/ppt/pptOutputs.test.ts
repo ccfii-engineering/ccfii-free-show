@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { findPptOutput } from "./pptOutputs"
+import { findPptOutput, pptScreenTargets } from "./pptOutputs"
 
 const ppt = { type: "ppt", id: "deck.pptx" }
 
@@ -18,5 +18,19 @@ describe("findPptOutput", () => {
     it("returns null for no outputs or no ppt slide", () => {
         expect(findPptOutput({}, "deck.pptx")).toBeNull()
         expect(findPptOutput({ a: { enabled: true, out: { slide: { id: "x" } } } }, "deck.pptx")).toBeNull()
+    })
+})
+
+describe("pptScreenTargets", () => {
+    const slide = { type: "ppt", id: "deck.pptx", launchToken: "t1" }
+    const outputs = { a: { out: { slide } }, b: { out: { slide: { ...slide, launchToken: "old" } } }, c: { out: { slide: { type: "ppt", id: "other.pptx", launchToken: "t1" } } }, d: { out: {} } }
+
+    it("only returns outputs showing this deck for this launch", () => {
+        expect(pptScreenTargets(outputs, "deck.pptx", "t1", false)).toEqual(["a"])
+    })
+
+    it("returns nothing for a locked output or without a launch", () => {
+        expect(pptScreenTargets(outputs, "deck.pptx", "t1", true)).toEqual([])
+        expect(pptScreenTargets(outputs, "deck.pptx", "", false)).toEqual([])
     })
 })

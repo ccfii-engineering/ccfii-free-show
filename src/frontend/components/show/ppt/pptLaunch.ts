@@ -43,6 +43,8 @@ export interface PptFrame {
 export interface PptLaunch {
     phase(): LaunchPhase
     path(): string
+    /** token of the current launch, empty when idle */
+    token(): string
     launch(path: string, program: string, name: string): void
     /** returns whether the app may store this state as the current presentation data */
     onState(data: any): boolean
@@ -212,6 +214,7 @@ export function createPptLaunch(fx: LaunchEffects, options: LaunchOptions = {}):
     return {
         phase: () => phase,
         path: () => path,
+        token: () => token,
         launch,
         onState,
         onFrame,

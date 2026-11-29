@@ -9,6 +9,7 @@
     import Window from "../../output/Window.svelte"
     import Center from "../../system/Center.svelte"
     import { pptChoosing, pptLaunch } from "./pptLaunchInstance"
+    import { pptScreenTargets } from "./pptOutputs"
     import { findSlideshowWindows, isSavedWindowAllowed, orderForChooser } from "./windowMatch"
 
     export let path = ""
@@ -96,11 +97,9 @@
             })
         }
 
-        // update output with screen
-        if ($outLocked) return
-
-        // every output that shows the deck, not only the first or the active ones
-        const outputIds = Object.keys($outputs).filter((id) => $outputs[id]?.out?.slide?.type === "ppt")
+        // every output that shows this launch's deck, never a locked one or one with another slide
+        const outputIds = pptScreenTargets($outputs, path, pptLaunch.token(), $outLocked)
+        if (!outputIds.length) return
         updateOutputs((a) => {
             outputIds.forEach((id) => {
                 const slide = a[id]?.out?.slide

@@ -4,6 +4,8 @@ import { getMainWindow, isProd } from "../.."
 import { ToMain } from "../../../types/IPC/ToMain"
 import { sendToMain } from "../../IPC/main"
 import { closeDeck } from "./closeDeck"
+import { cleanupDeckCopies, createDeckCopy } from "./deckCopy"
+import { compareDeck, readDeckInfo } from "./deckInfo"
 import { decodeConnectorText } from "./connectorText"
 import { OutputHelper } from "../OutputHelper"
 import { OutputValues } from "../helpers/OutputValues"
@@ -13,6 +15,9 @@ const connectors = {
     darwin: ["Keynote", "Keynote 5", "Keynote 6", "PowerPoint"], // , "PowerPoint 2011", "PowerPoint 2016"
     win32: ["PowerPoint"] // , "PowerPoint 2010", "PowerPoint 2013"
 }
+
+// copies left by an earlier session
+void cleanupDeckCopies()
 
 export function getPresentationApplications() {
     const list: string[] = (connectors as any)[os.platform()] || []
@@ -116,6 +121,8 @@ function stopSlideshow() {
         closing = false
         openedPresentation = ""
         sendClearedState()
+        // the copy stays loaded in the presentation app (so the next launch can close it), older copies go
+        void cleanupDeckCopies(loadedPath)
 
         if (pendingStart) {
             const next = pendingStart
@@ -133,7 +140,9 @@ function stopSlideshow() {
 }
 
 let currentSlideshow: Slideshow | null = null
+// the deck the app asked for (the id of the published state) and the managed copy that is loaded in the presentation app
 let openedPresentation = ""
+let loadedPath = ""
 async function initPresentation(path: string, program = "powerpoint") {
     generation++
     lastInfo = emptyInfo
@@ -182,35 +191,49 @@ async function initPresentation(path: string, program = "powerpoint") {
         }
     }
 
-    if (openedPresentation !== path) {
-        // another deck is still loaded (the macOS connector refuses OPEN then, and START would play the old deck): close it first
-        if (openedPresentation) {
-            const previous = openedPresentation
-            openedPresentation = ""
-            try {
-                // our own close: never saves (the package's macOS close saves into the deck)
-                await closeDeck(program, previous)
-            } catch (err) {
-                if (err !== "still no active presentation" && !String(err).includes("No presentation loaded") && err !== "application still not running") console.error("CLOSE", err)
-            }
-        }
+    // play a managed copy, never the original deck (see deckCopy.ts)
+    let copyPath = ""
+    try {
+        copyPath = await createDeckCopy(path, launchToken)
+    } catch (err) {
+        console.error("COPY", err)
+        sendToMain(ToMain.ALERT, "The presentation could not be prepared: " + String(err))
+        starting = false
+        sendClearedState()
+        return
+    }
 
+    // another copy is still loaded (it stays loaded after Stop): close it first, the macOS connector refuses OPEN then and START would play the old deck
+    if (loadedPath) {
+        const previous = loadedPath
+        loadedPath = ""
         try {
-            await currentSlideshow.open(path)
+            // macOS: our own close that never saves. Elsewhere the package close is fine, it is our copy.
+            if (process.platform === "darwin") await closeDeck(program, previous)
+            else await currentSlideshow.close()
         } catch (err) {
-            // never start when the deck did not open: the active document could be another deck
-            console.error("OPEN", err)
-            if (err === "Something went wrong with the presentation controller") {
-                sendToMain(ToMain.ALERT, "Presentation app could not start, try opening it manually!")
-            } else {
-                sendToMain(ToMain.ALERT, String(err))
-            }
-
-            starting = false
-            sendClearedState()
-            return
+            if (err !== "still no active presentation" && !String(err).includes("No presentation loaded") && err !== "application still not running") console.error("CLOSE", err)
         }
     }
+
+    try {
+        await currentSlideshow.open(copyPath)
+    } catch (err) {
+        // never start when the deck did not open: the active document could be another deck
+        console.error("OPEN", err)
+        if (err === "Something went wrong with the presentation controller") {
+            sendToMain(ToMain.ALERT, "Presentation app could not start, try opening it manually!")
+        } else {
+            sendToMain(ToMain.ALERT, String(err))
+        }
+
+        void cleanupDeckCopies()
+        starting = false
+        sendClearedState()
+        return
+    }
+    loadedPath = copyPath
+    void cleanupDeckCopies(copyPath)
 
     openedPresentation = path
 
@@ -232,11 +255,52 @@ async function initPresentation(path: string, program = "powerpoint") {
     // a stop or newer start is waiting: run it now, without polling the old deck first
     if (stopQueued || pendingStart) return
 
+    // the app must really play this deck: Windows OPEN reports success before the file is loaded and START plays the active document
+    if (!(await verifyDeck(copyPath))) {
+        sendToMain(ToMain.ALERT, "PowerPoint is showing a different presentation")
+        try {
+            await currentSlideshow.stop()
+        } catch {
+            // already stopped
+        }
+        starting = false
+        openedPresentation = ""
+        sendClearedState()
+        return
+    }
+
     // focus on main window instead of PowerPoint window (seemingly not working)
     getMainWindow()?.focus()
 
     starting = false
     await updateState()
+}
+
+async function verifyDeck(copyPath: string) {
+    const show = currentSlideshow
+    if (!show) return true
+
+    const expected = await readDeckInfo(copyPath)
+    // formats that cannot be read (ppt, pps, pot, odp, key) are not verified
+    if (!expected) return true
+
+    let stat: any
+    try {
+        stat = await withTimeout(show.stat())
+    } catch {
+        // no answer: the state polling reports it
+        return true
+    }
+    let titles: unknown = []
+    try {
+        titles = (await withTimeout(show.info()))?.titles
+    } catch {
+        // titles are optional, the slide count still counts
+    }
+
+    const result = compareDeck(expected, { slides: stat?.slides, titles })
+    if (!result.ok) console.info("DECK MISMATCH", result.reason)
+    return result.ok
 }
 
 // prevent rapid changes

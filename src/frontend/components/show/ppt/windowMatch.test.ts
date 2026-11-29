@@ -98,4 +98,9 @@ describe("findSlideshowWindows", () => {
         const all = [w("Terminal"), w("PowerPoint Slide Show - deck.pptx"), w("Mail")]
         expect(orderForChooser(all, [all[1]]).map((a) => a.name)).toEqual(["PowerPoint Slide Show - deck.pptx", "Terminal", "Mail"])
     })
+
+    it("accepts the managed copy's name", () => {
+        const windows = [w("PowerPoint Slide Show - deck (FreeShow abc123).pptx"), w("PowerPoint Slide Show - other (FreeShow abc123).pptx")]
+        expect(find(windows, "deck.pptx").match).toEqual([windows[0]])
+    })
 })

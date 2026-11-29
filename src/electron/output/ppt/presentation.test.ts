@@ -11,7 +11,10 @@ const h = vi.hoisted(() => ({
     startGate: undefined as undefined | Promise<void>,
     stopGate: undefined as undefined | Promise<void>,
     openError: undefined as any,
-    closeDeck: vi.fn(async () => {})
+    closeDeck: vi.fn(async () => {}),
+    copies: [] as string[],
+    cleanup: vi.fn(async () => {}),
+    expectedDeck: null as any
 }))
 
 vi.mock("slideshow", () => ({
@@ -44,6 +47,17 @@ vi.mock("slideshow", () => ({
 }))
 vi.mock("../..", () => ({ getMainWindow: () => ({ focus: h.focus }), isProd: true }))
 vi.mock("../../IPC/main", () => ({ sendToMain: (...args: any[]) => h.sent(...args) }))
+vi.mock("./deckCopy", () => ({
+    createDeckCopy: async (original: string, token: string) => {
+        h.copies.push(original)
+        return `/tmp/freeshow-ppt/${original.replace(/\.pptx$/, "")} (FreeShow ${token}).pptx`
+    },
+    cleanupDeckCopies: (...args: any[]) => h.cleanup(...args)
+}))
+vi.mock("./deckInfo", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("./deckInfo")>()),
+    readDeckInfo: async () => h.expectedDeck
+}))
 vi.mock("./closeDeck", () => ({ closeDeck: (...args: any[]) => h.closeDeck(...args) }))
 vi.mock("../OutputHelper", () => ({ OutputHelper: { getAllOutputs: () => [] } }))
 vi.mock("../helpers/OutputValues", () => ({ OutputValues: { updateValue: vi.fn() } }))
@@ -63,6 +77,9 @@ beforeEach(() => {
     h.stopGate = undefined
     h.openError = undefined
     h.closeDeck.mockClear()
+    h.copies.length = 0
+    h.cleanup.mockClear()
+    h.expectedDeck = null
     h.stat = { state: "viewing", position: 3, slides: 3 }
     h.info = { titles: ["a", "b", "c"], notes: ["x", "y", "z"] }
 })
@@ -336,27 +353,77 @@ describe("opening decks", () => {
         expect(h.sent.mock.calls.some((c) => c[1]?.token === "t1" && c[1]?.id === undefined)).toBe(true)
     })
 
-    it("closes the loaded deck and opens the new one when another deck is launched", async () => {
+    it("closes the loaded copy (package close off macOS) and opens a new copy of the new deck", async () => {
         const { startSlideshow } = await load()
         await startSlideshow({ path: "deckA.pptx", program: "PowerPoint", token: "t1" })
         await startSlideshow({ path: "deckB.pptx", program: "PowerPoint", token: "t2" })
 
         expect(h.instances).toHaveLength(2)
-        expect(h.closeDeck).toHaveBeenCalledWith("powerpoint", "deckA.pptx")
-        // the package's close() saves into the deck on macOS, so it is never used
-        expect(h.instances[1].close).not.toHaveBeenCalled()
-        expect(h.instances[1].open).toHaveBeenCalledWith("deckB.pptx")
+        expect(h.instances[1].close).toHaveBeenCalledTimes(1)
+        expect(h.instances[1].open).toHaveBeenCalledWith("/tmp/freeshow-ppt/deckB (FreeShow t2).pptx")
         expect(h.instances[1].start).toHaveBeenCalled()
         expect(h.sent.mock.calls.some((c) => c[1]?.token === "t2" && c[1]?.id === "deckB.pptx")).toBe(true)
     })
 
-    it("does not close or reopen the same deck", async () => {
-        const { startSlideshow } = await load()
-        await startSlideshow({ path: "deckA.pptx", program: "PowerPoint", token: "t1" })
-        await startSlideshow({ path: "deckA.pptx", program: "PowerPoint", token: "t2" })
+    it("closes the loaded copy with the non-saving macOS close", async () => {
+        const platform = vi.spyOn(process, "platform", "get").mockReturnValue("darwin")
+        try {
+            const { startSlideshow } = await load()
+            await startSlideshow({ path: "deckA.pptx", program: "PowerPoint", token: "t1" })
+            await startSlideshow({ path: "deckB.pptx", program: "PowerPoint", token: "t2" })
 
-        expect(h.closeDeck).not.toHaveBeenCalled()
-        expect(h.instances[1].open).not.toHaveBeenCalled()
+            expect(h.closeDeck).toHaveBeenCalledWith("powerpoint", "/tmp/freeshow-ppt/deckA (FreeShow t1).pptx")
+            expect(h.instances[1].close).not.toHaveBeenCalled()
+        } finally {
+            platform.mockRestore()
+        }
+    })
+
+    it("still closes the loaded copy when B is launched after Stop", async () => {
+        const platform = vi.spyOn(process, "platform", "get").mockReturnValue("darwin")
+        try {
+            const { startSlideshow, presentationControl } = await load()
+            await startSlideshow({ path: "deckA.pptx", program: "PowerPoint", token: "t1" })
+            await presentationControl({ action: "stop" })
+            await vi.waitFor(() => expect(h.sent.mock.calls.some((c) => c[1] && c[1].id === undefined)).toBe(true))
+
+            await startSlideshow({ path: "deckB.pptx", program: "PowerPoint", token: "t2" })
+
+            expect(h.closeDeck).toHaveBeenCalledWith("powerpoint", "/tmp/freeshow-ppt/deckA (FreeShow t1).pptx")
+        } finally {
+            platform.mockRestore()
+        }
+    })
+
+    it("opens a managed copy and never the original path", async () => {
+        const { startSlideshow } = await load()
+        await startSlideshow({ path: "/home/me/Deck.pptx", program: "PowerPoint", token: "t1" })
+
+        expect(h.copies).toEqual(["/home/me/Deck.pptx"])
+        const opened = h.instances[0].open.mock.calls.map((c: any[]) => c[0])
+        expect(opened).toEqual(["/tmp/freeshow-ppt//home/me/Deck (FreeShow t1).pptx"])
+        expect(opened).not.toContain("/home/me/Deck.pptx")
+        // old copies go, the loaded one stays
+        expect(h.cleanup).toHaveBeenCalledWith("/tmp/freeshow-ppt//home/me/Deck (FreeShow t1).pptx")
+    })
+
+    it("goes live when the running deck matches the file", async () => {
+        h.expectedDeck = { slides: 3, titles: ["a", "b", "c"] }
+        const { startSlideshow } = await load()
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
+
+        expect(h.sent.mock.calls.some((c) => c[1]?.id === "deck.pptx" && c[1]?.stat)).toBe(true)
+    })
+
+    it("alerts, stops and clears when the running deck is another presentation", async () => {
+        h.expectedDeck = { slides: 7, titles: ["x"] }
+        const { startSlideshow } = await load()
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
+
+        expect(h.sent.mock.calls.some((c) => c[0] === "ALERT" && String(c[1]).includes("different presentation"))).toBe(true)
+        expect(h.instances[0].stop).toHaveBeenCalled()
+        expect(h.sent.mock.calls.some((c) => c[1]?.id === "deck.pptx")).toBe(false)
+        expect(h.sent.mock.calls.some((c) => c[1]?.token === "t1" && c[1]?.id === undefined)).toBe(true)
     })
 })
 

@@ -13,6 +13,11 @@ export function normalizeTitle(text: string) {
         .toLowerCase()
 }
 
+// "deck (freeshow abc123)" -> "deck", "deck (freeshow abc123).pptx" -> "deck.pptx"
+function copyOf(name: string) {
+    return name.replace(/ \(freeshow [a-z0-9_-]+\)(?=\.[a-z0-9]+$|$)/, "")
+}
+
 function baseName(fileName: string) {
     const dot = fileName.lastIndexOf(".")
     return dot > 0 ? fileName.slice(0, dot) : fileName
@@ -54,7 +59,8 @@ export function findSlideshowWindows(windows: CaptureWindow[], fileName: string,
 function analyze(title: string, file: string, base: string, app: string) {
     const apps = [...new Set([app, "powerpoint", "keynote"].filter(Boolean))]
     const segments = segmentsOf(normalizeTitle(title))
-    const isDeckPart = (part: string) => part === file || part === base
+    // the managed copy is named "<base> (FreeShow <token>)", so its window still names the deck
+    const isDeckPart = (part: string) => part === file || part === base || copyOf(part) === file || copyOf(part) === base
     const others = segments.filter((part) => !isDeckPart(part))
 
     const isDeck = segments.some(isDeckPart)

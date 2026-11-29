@@ -15,3 +15,15 @@ export function findPptOutput(outputs: { [id: string]: any }, path?: string): { 
     }
     return null
 }
+
+/**
+ * Outputs that may get a window (screen id) for this launch: never a locked output, and only outputs whose slide is this
+ * deck's ppt slide of the current launch token.
+ */
+export function pptScreenTargets(outputs: { [id: string]: any }, path: string, token: string, locked: boolean): string[] {
+    if (locked || !token) return []
+    return Object.keys(outputs || {}).filter((id) => {
+        const slide = outputs[id]?.out?.slide
+        return slide?.type === "ppt" && slide.id === path && slide.launchToken === token
+    })
+}
