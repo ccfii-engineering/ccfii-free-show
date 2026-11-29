@@ -1,4 +1,4 @@
-import { get, Writable, writable } from "svelte/store"
+import { derived, get, Writable, writable } from "svelte/store"
 import type { RemotePptState } from "../../../common/presentation/pptRemoteState"
 import type { Bible } from "../../../types/Bible"
 import type { OutData } from "../../../types/Output"
@@ -9,6 +9,7 @@ import { clone } from "../../common/util/helpers"
 import { __update, DeepKey, DeepNested, Inferred, Nested } from "../../common/util/stores"
 import type { Project, ProjectShowRef } from "./../../../types/Projects"
 import { DEFAULT_DICTIONARY } from "./dictionary"
+import { isPptViewShown } from "./pptKeys"
 
 export let dictionary: Writable<Dictionary> = writable(clone(DEFAULT_DICTIONARY))
 
@@ -97,6 +98,8 @@ export let activeTemplateCategory: Writable<string> = writable("all")
 /** template of the first output's style: it overrides what is shown on screen */
 export let outputStyleTemplate: Writable<string | null> = writable(null)
 export let pptState: Writable<RemotePptState | null> = writable(null)
+// the PowerPoint view replaces the slide view while the output shows a live deck
+export const pptViewShown = derived([outData, pptState], ([$outData, $pptState]) => isPptViewShown($outData?.slide?.type, $pptState))
 /** what a template tap changes: the whole show, or the slides picked in the show grid */
 export let templateScope: Writable<"show" | "slides"> = writable("show")
 /** layout slide indexes picked for "Selected slides" */

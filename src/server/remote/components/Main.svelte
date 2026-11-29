@@ -9,8 +9,10 @@
     import Center from "../../common/components/Center.svelte"
     import Loading from "../../common/components/Loading.svelte"
     import { translate } from "../util/helpers"
+    import { TABLET_MIN_WIDTH } from "../util/layout"
+    import { pptKeyAction } from "../util/pptKeys"
     import { send } from "../util/socket"
-    import { _set, active, activeTab, createShow, dictionary, isConnected, projectsOpened } from "../util/stores"
+    import { _set, active, activeTab, createShow, dictionary, isConnected, pptViewShown, projectsOpened } from "../util/stores"
 
     // Phone mode components (always loaded - small footprint)
     import Lyrics from "./pages/Lyrics.svelte"
@@ -62,6 +64,17 @@
     function keydown(e: KeyboardEvent) {
         if ((e.target as HTMLElement)?.closest("textarea") || (e.target as HTMLElement)?.closest("input")) return
         if (!$isConnected) return
+        // while the PowerPoint view is shown, the clicker and arrow keys step the deck (this handler must not step twice)
+        if ($pptViewShown) {
+            const action = pptKeyAction(e)
+            if (!action) {
+                if (e.key === "Escape") send("API:clear_all")
+                return
+            }
+            e.preventDefault()
+            send(action === "next" ? "API:next_slide" : "API:previous_slide")
+            return
+        }
 
         if ([" ", "Arrow", "Page"].includes(e.key)) e.preventDefault()
 
@@ -118,7 +131,7 @@
     let tabletLoading = false
 
     onMount(() => {
-        const media = window.matchMedia("(min-width: 1000px)")
+        const media = window.matchMedia(`(min-width: ${TABLET_MIN_WIDTH}px)`)
         isTablet = media.matches
         const listener = (e: MediaQueryListEvent) => {
             isTablet = e.matches

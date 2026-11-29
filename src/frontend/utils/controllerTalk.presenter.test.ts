@@ -6,7 +6,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const state = vi.hoisted(() => ({
     show: null as any,
-    ref: [] as any[]
+    ref: [] as any[],
+    out: null as any
 }))
 
 vi.mock("../stores", async () => {
@@ -21,6 +22,7 @@ vi.mock("../stores", async () => {
         drawTool: writable("focus"),
         focusMode: writable(false),
         outputSlideCache: writable({}),
+        presentationData: writable({}),
         outputs: writable({}),
         paintCache: writable([]),
         projects: writable({}),
@@ -32,7 +34,7 @@ vi.mock("../stores", async () => {
 })
 vi.mock("../components/helpers/output", () => ({
     defaultLayers: ["background", "slide", "overlays"],
-    getFirstActiveOutput: () => ({ id: "out1", out: { slide: { id: "show1", index: 0, layout: "layout1" } } }),
+    getFirstActiveOutput: () => state.out || { id: "out1", out: { slide: { id: "show1", index: 0, layout: "layout1" } } },
     getFirstOutput: () => ({ id: "out1" }),
     getOutputResolution: () => ({ width: 1920, height: 1080 })
 }))
@@ -47,10 +49,11 @@ vi.mock("../components/output/clear", () => ({ clearAll: vi.fn(), clearSlide: vi
 vi.mock("../components/helpers/array", () => ({ clone: (value: unknown) => structuredClone(value) }))
 vi.mock("../IPC/main", () => ({ requestMainResult: vi.fn() }))
 
-import { showsCache } from "../stores"
+import { presentationData, showsCache } from "../stores"
 import { receiveCONTROLLER } from "./controllerTalk"
 
 beforeEach(() => {
+    state.out = null
     ;(globalThis as { window?: unknown }).window = { api: { send: vi.fn() } }
     // layout refs as built by helpers/shows.ts: the background media id sits under `data`
     state.show = {
@@ -82,5 +85,32 @@ describe("controller presenter snapshot for rendered imports", () => {
         expect(snapshot.current.media).toEqual({ bg1: { path: "/imports/amen/page-1.png" } })
         expect(Object.keys(snapshot.current.assets)).toEqual(["/imports/amen/page-1.png"])
         expect(Object.keys(snapshot.next.assets)).toEqual(["/imports/amen/page-2.png"])
+    })
+
+    it("shows the live PowerPoint deck's slide number, title and notes", async () => {
+        state.out = { id: "out1", out: { slide: { type: "ppt", id: "deck.pptx" } } }
+        ;(presentationData as unknown as Writable<unknown>).set({ id: "deck.pptx", stat: { state: "viewing", position: 2, slides: 5 }, info: { titles: ["a", "Intro"], notes: ["x", "Welcome everyone"] } })
+
+        const reply: any = await receiveCONTROLLER.PRESENTER_SUBSCRIBE({ id: "c1", channel: "PRESENTER_SUBSCRIBE", data: null })
+        expect(reply.data.ppt).toEqual({ position: 2, slides: 5, title: "Intro" })
+        expect(reply.data.notes).toBe("Welcome everyone")
+        expect(reply.data.atEnd).toBe(false)
+
+        // the end screen
+        ;(presentationData as unknown as Writable<unknown>).set({ id: "deck.pptx", stat: { state: "viewing", position: null, slides: 5 }, info: {} })
+        const ended: any = await receiveCONTROLLER.PRESENTER_SUBSCRIBE({ id: "c1", channel: "PRESENTER_SUBSCRIBE", data: null })
+        expect(ended.data.ppt.ended).toBe(true)
+        expect(ended.data.atEnd).toBe(true)
+        ;(presentationData as unknown as Writable<unknown>).set({})
+    })
+
+    it("shows no deck data when the app is not viewing the deck", async () => {
+        state.out = { id: "out1", out: { slide: { type: "ppt", id: "deck.pptx" } } }
+        ;(presentationData as unknown as Writable<unknown>).set({ id: "deck.pptx", stat: { state: "editing", position: 1, slides: 5 }, info: { titles: [], notes: ["secret"] } })
+
+        const reply: any = await receiveCONTROLLER.PRESENTER_SUBSCRIBE({ id: "c1", channel: "PRESENTER_SUBSCRIBE", data: null })
+        expect(reply.data.ppt).toBeUndefined()
+        expect(reply.data.notes).not.toContain("secret")
+        ;(presentationData as unknown as Writable<unknown>).set({})
     })
 })

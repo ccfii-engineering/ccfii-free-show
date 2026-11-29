@@ -38,6 +38,7 @@
     let tool = "Focus"
 
     $: presenterNotes = presenterState ? htmlToPlainText(presenterState.notes) : ""
+    $: pptLabel = presenterState?.ppt ? (presenterState.ppt.ended ? "End of slideshow" : `Slide ${presenterState.ppt.position} / ${presenterState.ppt.slides}${presenterState.ppt.title ? ": " + presenterState.ppt.title : ""}`) : ""
     $: connected = connectionState === "connected"
     $: connectionLabel = connectionState[0].toUpperCase() + connectionState.slice(1)
     $: if (draw && connected && !thumbnailInterval) thumbnailInterval = setInterval(requestThumbnail, 800)
@@ -212,7 +213,8 @@
     }
 
     function keydown(event: KeyboardEvent) {
-        if (event.defaultPrevented || isEditingTarget(event.target)) return
+        // a held key must not keep stepping the show
+        if (event.defaultPrevented || event.repeat || isEditingTarget(event.target)) return
         const target = event.target as HTMLElement | null
         const nativeActionTarget = target?.closest("button, a[href], [role='button']")
         if (nativeActionTarget && (event.key === " " || event.key === "Enter")) return
@@ -285,6 +287,8 @@
                 </div>
                 {#if presenterState?.current}
                     <PresenterPreview preview={presenterState.current} thumbnails={presenterThumbnails} />
+                {:else if presenterState?.ppt}
+                    <div class="preview-frame preview-empty" role="img" aria-label={pptLabel}>{pptLabel}</div>
                 {:else}
                     <div class="preview-frame preview-empty" role="img" aria-label={presenterState?.status === "cleared" ? "Output cleared" : "No active slide"}>
                         {presenterState?.status === "cleared" ? "Output cleared" : "No active slide"}

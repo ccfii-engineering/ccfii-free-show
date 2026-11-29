@@ -1,5 +1,6 @@
 import { get } from "svelte/store"
 import { uid } from "uid"
+import { toRemotePptState } from "../../common/presentation/pptRemoteState"
 import { CONTROLLER } from "../../types/Channels"
 import type { ControllerProtocol } from "../../types/controller/protocol"
 import type { WebHandlerTable } from "../../types/WebProtocol"
@@ -13,7 +14,7 @@ import { _show } from "../components/helpers/shows"
 import { requestMainResult } from "../IPC/main"
 import { getPresenterBackgroundId, resolvePresenterStyleLines, windowOffsetToSlide } from "./controllerPresenter"
 import { clearAll, clearSlide } from "../components/output/clear"
-import { activeFocus, activeProject, activeShow, connections, focusMode, outputSlideCache, outputs, paintCache, projects, serverData, showsCache, special, styles } from "../stores"
+import { activeFocus, activeProject, activeShow, connections, focusMode, outputSlideCache, outputs, paintCache, presentationData, projects, serverData, showsCache, special, styles } from "../stores"
 import { draw, drawSettings, drawTool } from "./../stores"
 
 let justCleared: NodeJS.Timeout | null = null
@@ -125,6 +126,7 @@ activeShow.subscribe(schedulePresenterUpdate)
 activeFocus.subscribe(schedulePresenterUpdate)
 focusMode.subscribe(schedulePresenterUpdate)
 outputSlideCache.subscribe(schedulePresenterUpdate)
+presentationData.subscribe(schedulePresenterUpdate)
 special.subscribe(schedulePresenterUpdate)
 styles.subscribe(schedulePresenterUpdate)
 
@@ -159,7 +161,10 @@ function getPresenterSnapshot(): ControllerPresenterSnapshot {
     const status: ControllerPresenterSnapshot["status"] = !output ? "empty" : outSlide?.id === "temp" || outSlide?.id === "tempText" ? "temp" : outSlide ? "slide" : out.presentationMode === "cleared" || !!get(outputSlideCache)[outputId] ? "cleared" : "empty"
     const currentShow = outSlide && outSlide.id !== "temp" && outSlide.id !== "tempText" ? get(showsCache)[outSlide.id] : null
     const currentLayoutId = outSlide?.layout || currentShow?.settings?.activeLayout
-    const currentSlideNotes = status === "slide" && outSlide ? getPresenterSlideNotes(outSlide) : ""
+    // a live PowerPoint deck: slide number, title and notes come from the presentation app (the same state the Remote gets)
+    const pptState = outSlide?.type === "ppt" ? toRemotePptState(get(presentationData)) : null
+    const ppt = pptState && pptState.id === outSlide?.id ? pptState : null
+    const currentSlideNotes = ppt ? ppt.notes : status === "slide" && outSlide ? getPresenterSlideNotes(outSlide) : ""
 
     const snapshot: ControllerPresenterSnapshot = {
         revision: 0,
@@ -169,7 +174,8 @@ function getPresenterSnapshot(): ControllerPresenterSnapshot {
         current,
         next,
         notes: currentSlideNotes,
-        atEnd: !next
+        atEnd: ppt ? !!ppt.ended : !next,
+        ...(ppt ? { ppt: { position: ppt.position, slides: ppt.slides, title: ppt.title, ...(ppt.ended ? { ended: true } : {}) } } : {})
     }
     const signature = JSON.stringify(snapshot)
     if (latestPresenterSnapshot && signature === presenterSignature) return latestPresenterSnapshot

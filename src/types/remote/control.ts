@@ -118,6 +118,8 @@ export interface ControllerPresenterSnapshot {
     next: ControllerPresenterPreview | null
     notes: string
     atEnd: boolean
+    /** a PowerPoint/Keynote deck is on air: its slide number, title and (in `notes`) speaker notes */
+    ppt?: { position: number; slides: number; title: string; ended?: boolean }
 }
 
 export type ControllerPresenterRequest = Record<string, never>
