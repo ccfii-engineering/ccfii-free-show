@@ -248,9 +248,9 @@ let pendingStart: { path: string; program: string; token?: string; outputId?: st
 let stopQueued = false
 export async function startSlideshow(data: { path: string; program: string; token?: string; outputId?: string }) {
     if (closing || starting) {
-        // kept and run when the current start or close ends
+        // kept and run when the current start or close ends. A stop that is already queued for the deck that is booting stays: only a
+        // real start resets it, otherwise a queued launch would hide the stop of the one that boots.
         pendingStart = data
-        stopQueued = false
         return
     }
     launchToken = data.token || ""

@@ -1067,6 +1067,69 @@ describe("Clear All with a queued launch", () => {
         expect(h.copies).toEqual(["a.pptx"])
     })
 
+    describe("deck A is booting", () => {
+        // A waits for its copy to open, so a stop and a queued launch both arrive while it boots
+        async function setup() {
+            const module = await load()
+            let release = () => {}
+            h.openGate = new Promise<void>((resolve) => (release = resolve))
+            const first = module.startSlideshow({ path: "a.pptx", program: "PowerPoint", token: "tA", outputId: "out1" })
+            await vi.waitFor(() => expect(h.instances[0]?.open).toHaveBeenCalled())
+            return { ...module, first, release: () => ((h.openGate = undefined), release()) }
+        }
+
+        it("(a) stop A, queue B, then Clear All with B's token: A never starts, its copy is closed, B never starts", async () => {
+            const { startSlideshow, presentationControl, first, release } = await setup()
+            await presentationControl({ action: "stop", token: "tA" })
+            await startSlideshow({ path: "b.pptx", program: "PowerPoint", token: "tB", outputId: "out1" })
+            await presentationControl({ action: "stop", token: "tB" })
+            release()
+            await first
+            await new Promise((resolve) => setTimeout(resolve, 30))
+
+            expect(h.instances[0].start).not.toHaveBeenCalled()
+            expect(h.instances[0].close).toHaveBeenCalledWith("/tmp/freeshow-ppt/a (FreeShow tA).pptx")
+            expect(h.instances).toHaveLength(1)
+            expect(h.copies).toEqual(["a.pptx"])
+            expect(h.sent.mock.calls.some((c) => c[1]?.token === "tA" && c[1]?.id === undefined)).toBe(true)
+        })
+
+        it("(b) stop A, queue B, no Clear: A never starts, then B starts", async () => {
+            const { startSlideshow, presentationControl, first, release } = await setup()
+            await presentationControl({ action: "stop", token: "tA" })
+            await startSlideshow({ path: "b.pptx", program: "PowerPoint", token: "tB", outputId: "out1" })
+            release()
+            await first
+            await vi.waitFor(() => expect(h.instances).toHaveLength(2))
+            await vi.waitFor(() => expect(h.instances[1].start).toHaveBeenCalled())
+
+            expect(h.instances[0].start).not.toHaveBeenCalled()
+            expect(h.instances[0].close).toHaveBeenCalledWith("/tmp/freeshow-ppt/a (FreeShow tA).pptx")
+        })
+
+        it("(c) queue B with no stop: B replaces A as before", async () => {
+            const { startSlideshow, first, release } = await setup()
+            await startSlideshow({ path: "b.pptx", program: "PowerPoint", token: "tB", outputId: "out1" })
+            release()
+            await first
+            await vi.waitFor(() => expect(h.instances).toHaveLength(2))
+            await vi.waitFor(() => expect(h.instances[1].start).toHaveBeenCalled())
+
+            expect(h.instances[0].start).not.toHaveBeenCalled()
+        })
+
+        it("a start queued while the old deck is CLOSING still runs after it", async () => {
+            const { startSlideshow, presentationControl } = await load()
+            await startSlideshow({ path: "a.pptx", program: "PowerPoint", token: "tA", outputId: "out1" })
+            let release = () => {}
+            h.stopGate = new Promise<void>((resolve) => (release = resolve))
+            await presentationControl({ action: "stop", token: "tA" })
+            await startSlideshow({ path: "b.pptx", program: "PowerPoint", token: "tB", outputId: "out1" })
+            release()
+            await vi.waitFor(() => expect(h.instances).toHaveLength(2))
+        })
+    })
+
     it("a stop for a token that is neither current nor queued changes nothing", async () => {
         const { startSlideshow, presentationControl } = await load()
         await startSlideshow({ path: "a.pptx", program: "PowerPoint", token: "tA", outputId: "out1" })
