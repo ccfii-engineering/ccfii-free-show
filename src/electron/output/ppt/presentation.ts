@@ -3,6 +3,7 @@ import Slideshow from "slideshow"
 import { getMainWindow, isProd } from "../.."
 import { ToMain } from "../../../types/IPC/ToMain"
 import { sendToMain } from "../../IPC/main"
+import { closeDeck } from "./closeDeck"
 import { decodeConnectorText } from "./connectorText"
 import { OutputHelper } from "../OutputHelper"
 import { OutputValues } from "../helpers/OutputValues"
@@ -184,9 +185,11 @@ async function initPresentation(path: string, program = "powerpoint") {
     if (openedPresentation !== path) {
         // another deck is still loaded (the macOS connector refuses OPEN then, and START would play the old deck): close it first
         if (openedPresentation) {
+            const previous = openedPresentation
             openedPresentation = ""
             try {
-                await currentSlideshow.close()
+                // our own close: never saves (the package's macOS close saves into the deck)
+                await closeDeck(program, previous)
             } catch (err) {
                 if (err !== "still no active presentation" && !String(err).includes("No presentation loaded") && err !== "application still not running") console.error("CLOSE", err)
             }

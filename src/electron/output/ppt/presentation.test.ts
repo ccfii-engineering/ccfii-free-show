@@ -10,7 +10,8 @@ const h = vi.hoisted(() => ({
     infoError: undefined as any,
     startGate: undefined as undefined | Promise<void>,
     stopGate: undefined as undefined | Promise<void>,
-    openError: undefined as any
+    openError: undefined as any,
+    closeDeck: vi.fn(async () => {})
 }))
 
 vi.mock("slideshow", () => ({
@@ -43,6 +44,7 @@ vi.mock("slideshow", () => ({
 }))
 vi.mock("../..", () => ({ getMainWindow: () => ({ focus: h.focus }), isProd: true }))
 vi.mock("../../IPC/main", () => ({ sendToMain: (...args: any[]) => h.sent(...args) }))
+vi.mock("./closeDeck", () => ({ closeDeck: (...args: any[]) => h.closeDeck(...args) }))
 vi.mock("../OutputHelper", () => ({ OutputHelper: { getAllOutputs: () => [] } }))
 vi.mock("../helpers/OutputValues", () => ({ OutputValues: { updateValue: vi.fn() } }))
 
@@ -60,6 +62,7 @@ beforeEach(() => {
     h.startGate = undefined
     h.stopGate = undefined
     h.openError = undefined
+    h.closeDeck.mockClear()
     h.stat = { state: "viewing", position: 3, slides: 3 }
     h.info = { titles: ["a", "b", "c"], notes: ["x", "y", "z"] }
 })
@@ -339,7 +342,9 @@ describe("opening decks", () => {
         await startSlideshow({ path: "deckB.pptx", program: "PowerPoint", token: "t2" })
 
         expect(h.instances).toHaveLength(2)
-        expect(h.instances[1].close).toHaveBeenCalledTimes(1)
+        expect(h.closeDeck).toHaveBeenCalledWith("powerpoint", "deckA.pptx")
+        // the package's close() saves into the deck on macOS, so it is never used
+        expect(h.instances[1].close).not.toHaveBeenCalled()
         expect(h.instances[1].open).toHaveBeenCalledWith("deckB.pptx")
         expect(h.instances[1].start).toHaveBeenCalled()
         expect(h.sent.mock.calls.some((c) => c[1]?.token === "t2" && c[1]?.id === "deckB.pptx")).toBe(true)
@@ -350,7 +355,7 @@ describe("opening decks", () => {
         await startSlideshow({ path: "deckA.pptx", program: "PowerPoint", token: "t1" })
         await startSlideshow({ path: "deckA.pptx", program: "PowerPoint", token: "t2" })
 
-        expect(h.instances[1].close).not.toHaveBeenCalled()
+        expect(h.closeDeck).not.toHaveBeenCalled()
         expect(h.instances[1].open).not.toHaveBeenCalled()
     })
 })
