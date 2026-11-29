@@ -9,9 +9,12 @@ const handedOff = new Set<string>()
 // what the operator set while the output was handed off: the end of the handoff applies it
 const configuredDuringHandoff = new Map<string, boolean>()
 
-export function setOutputHandoff(id: string, on: boolean) {
-    if (on) handedOff.add(id)
-    else {
+/** `initial` is the value the output was configured with when the handoff started: the end applies it unless the operator changed it. */
+export function setOutputHandoff(id: string, on: boolean, initial?: boolean) {
+    if (on) {
+        handedOff.add(id)
+        if (initial !== undefined) configuredDuringHandoff.set(id, initial)
+    } else {
         handedOff.delete(id)
         configuredDuringHandoff.delete(id)
     }

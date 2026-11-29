@@ -21,19 +21,24 @@ function spawnPowerShell(): WinProcess {
 
 const stepTimeout = 4000
 const openTimeout = 20000
-const maxTimeouts = 2
+// the connector counts as dead when nothing at all was answered for this long (or the process exited)
+const deadAfter = 15000
 // one export is capped at 6 s; a step that waits behind a running export gets that time on top of its own
 const exportTimeout = 6000
 const exportGap = 150
 
-type Pending = { resolve: (value: any) => void; reject: (reason: any) => void; timer: NodeJS.Timeout; cmd: string; args: (string | number)[]; timeout: number }
+type Pending = { resolve: (value: any) => void; reject: (reason: any) => void; timer: NodeJS.Timeout }
 
 export class WinPowerPoint {
     private child: WinProcess | null = null
     private pending = new Map<number, Pending>()
     private buffer = ""
     private nextId = 1
-    private timeouts = 0
+    private lastAnswerAt = 0
+    // after one export timed out there are no more exports for this connector (the pictures from boot stay)
+    private exportsDisabled = false
+    // the id of the export the PowerShell process is working on, until it answers (also late) or the process is gone
+    private exportInFlight: number | null = null
     private target = ""
     private infoCache: any = null
     // slide pictures are low priority: sent only when no other request is waiting, one at a time, with a short gap between them
@@ -52,6 +57,8 @@ export class WinPowerPoint {
 
         const child = this.spawnProcess()
         this.child = child
+        this.lastAnswerAt = Date.now()
+        this.exportInFlight = null
         this.buffer = ""
         child.stdout.setEncoding("utf8")
         child.stdout.on("data", (chunk: string) => this.receive(child, chunk))
@@ -63,6 +70,7 @@ export class WinPowerPoint {
         const lost = (reason: string) => {
             if (this.child !== child) return
             this.child = null
+            this.exportInFlight = null
             this.rejectAll(reason)
         }
         child.on("exit", (code: number | null) => lost(`presentation app connector stopped (exit code ${code ?? "none"})${stderr.trim() ? ": " + stderr.trim() : ""}`))
@@ -89,13 +97,19 @@ export class WinPowerPoint {
             // a broken line has no id to reject: its request times out on its own
             return
         }
+        // any answer, also a late one, shows the process works
+        this.lastAnswerAt = Date.now()
+        if (message?.id === this.exportInFlight) this.exportInFlight = null
+
         // matched by id; a late answer to a request that already timed out is ignored
         const pending = this.pending.get(message?.id)
-        if (!pending) return
+        if (!pending) {
+            this.pumpExports()
+            return
+        }
 
         clearTimeout(pending.timer)
         this.pending.delete(message.id)
-        this.timeouts = 0
         this.pumpExports()
         if (message.ok) pending.resolve(message.result)
         else pending.reject(String(message.error ?? "Something went wrong with the presentation controller"))
@@ -110,26 +124,16 @@ export class WinPowerPoint {
         }
     }
 
-    /** Replace a stuck process: the requests that waited behind it are sent again to the new one. */
-    private restart(child: WinProcess) {
-        if (this.child === child) this.child = null
-        this.kill(child)
-
-        const waiting = [...this.pending.values()]
-        this.pending.clear()
-        waiting.forEach((entry) => {
-            clearTimeout(entry.timer)
-            this.call(entry.cmd, entry.args, entry.timeout).then(entry.resolve, entry.reject)
-        })
-        this.pumpExports()
-    }
-
     /** An export is running now (a slow one can delay other requests). */
     isExporting() {
-        return this.exportRunning
+        return this.exportInFlight !== null
     }
 
     private pumpExports() {
+        if (this.exportsDisabled) {
+            this.exportQueue.splice(0).forEach((job) => job.reject("exports disabled"))
+            return
+        }
         if (this.exportRunning || this.pending.size > 0 || !this.exportQueue.length) return
 
         const wait = this.lastExportAt + exportGap - Date.now()
@@ -168,27 +172,31 @@ export class WinPowerPoint {
             }
 
             const id = this.nextId++
-            const deadline = timeout + (this.exportRunning && cmd !== "export" ? exportTimeout : 0)
+            // behind an export (also one that already timed out and is still working) a request gets that time on top of its own
+            const deadline = timeout + (this.exportInFlight !== null && cmd !== "export" ? exportTimeout : 0)
+            if (cmd === "export") this.exportInFlight = id
             const timer = setTimeout(() => {
                 if (!this.pending.delete(id)) return
                 reject("presentation app did not answer")
 
-                // COM is serial: an export that outlives its cap keeps blocking everything behind it. Kill that process and start a
-                // new one (it attaches to our presentation by path), reject only this export and send the waiting requests again.
+                // A slow export only ends the pictures: nothing is killed and nothing that waited is sent again (a step that was
+                // already written may still run, sending it twice would advance twice).
                 if (cmd === "export") {
-                    this.restart(child)
+                    this.exportsDisabled = true
+                    this.pumpExports()
                     return
                 }
                 this.pumpExports()
-                // two timeouts in a row: the process is stuck, start a new one for the next request
-                if (++this.timeouts >= maxTimeouts) {
-                    this.timeouts = 0
+                // the connector is dead when nothing at all was answered for a long time: the next request starts a new process,
+                // the steps that waited are rejected (not sent again), the operator presses again
+                if (Date.now() - this.lastAnswerAt >= deadAfter) {
                     this.child = null
+                    this.exportInFlight = null
                     this.rejectAll("presentation app connector restarted")
                     this.kill(child)
                 }
             }, deadline)
-            this.pending.set(id, { resolve, reject, timer, cmd, args, timeout })
+            this.pending.set(id, { resolve, reject, timer })
             child.stdin.write(JSON.stringify({ id, cmd, args }) + "\n", "utf8")
         })
     }
@@ -238,6 +246,7 @@ export class WinPowerPoint {
     /** Export slide `index` (1 based) of our presentation as a PNG file. Runs when nothing else is waiting for the connector. */
     exportSlide(index: number, file: string): Promise<void> {
         return new Promise((resolve, reject) => {
+            if (this.exportsDisabled) return reject("exports disabled")
             this.exportQueue.push({ index, file, resolve, reject })
             this.pumpExports()
         })

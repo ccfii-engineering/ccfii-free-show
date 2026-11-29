@@ -191,10 +191,12 @@ async function takeProjector(show: Deck): Promise<boolean> {
 
     // PowerPoint must be in front of FreeShow's output on the projector
     OutputHelper.getAllOutputs().forEach((output) => {
-        if (!choice.outputIds.includes(output.id) || !output.window.isAlwaysOnTop() || alwaysOnTopDisabled.includes(output.id)) return
+        if (!choice.outputIds.includes(output.id) || alwaysOnTopDisabled.includes(output.id)) return
+        // every output on this display is enrolled, also one configured off: a later switch to "on" is remembered, not applied
+        const configured = output.window.isAlwaysOnTop()
         // off first (applied normally), then the handoff starts: from now on nothing puts the output above the deck
-        OutputValues.updateValue({ id: output.id, key: "alwaysOnTop", value: false })
-        setOutputHandoff(output.id, true)
+        if (configured) OutputValues.updateValue({ id: output.id, key: "alwaysOnTop", value: false })
+        setOutputHandoff(output.id, true, configured)
         alwaysOnTopDisabled.push(output.id)
     })
     return true

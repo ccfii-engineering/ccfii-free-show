@@ -22,6 +22,8 @@ export class SlideImages {
     private position = 1
     private running = false
     private stopped = false
+    // the connector gave up exporting (one export ran into its cap): the pictures made so far stay
+    private disabled = false
 
     constructor(
         private folder: string,
@@ -74,15 +76,16 @@ export class SlideImages {
             this.onChange()
         } catch (err) {
             // a step cancelled the queued export: it is tried again later. Any other failure: this slide stays without a picture
-            if (err !== "export cancelled") this.failed.add(index)
+            if (err === "exports disabled") this.disabled = true
+            else if (err !== "export cancelled") this.failed.add(index)
         }
     }
 
     private async pump() {
-        if (this.running || this.stopped) return
+        if (this.running || this.stopped || this.disabled) return
         this.running = true
         try {
-            while (!this.stopped) {
+            while (!this.stopped && !this.disabled) {
                 const index = exportOrder(this.position, this.slides).find((slide) => !this.files.has(slide) && !this.failed.has(slide))
                 if (!index) break
 

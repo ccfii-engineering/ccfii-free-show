@@ -159,8 +159,8 @@ function Invoke-Command-Start($path) {
 function Invoke-Command-Stat($path) {
     $app = Get-App
     if (-not $app) { return @{ state = "closed"; position = 0; slides = 0 } }
-    $deck = $null
-    try { $deck = Get-Deck $path } catch { return @{ state = "closed"; position = 0; slides = 0 } }
+    # not attachable (a new process that cannot find our presentation yet) is an error, not "closed": the caller's recovery window decides
+    $deck = Get-Deck $path
 
     $slides = 0
     try { $slides = $deck.Slides.Count } catch { $script:deck = $null; return @{ state = "closed"; position = 0; slides = 0 } }

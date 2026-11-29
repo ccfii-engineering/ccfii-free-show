@@ -726,6 +726,31 @@ describe("projector placement", () => {
     })
 })
 
+describe("outputs configured off", () => {
+    it("every output on the projector display is enrolled, also one configured off, and goes back to its configured value", async () => {
+        h.outputs = [
+            { id: "out1", onTop: false, bounds: { x: 3840, y: 0, width: 1920, height: 1080 } },
+            { id: "second", onTop: true, bounds: { x: 4000, y: 0, width: 800, height: 600 } }
+        ]
+        const { startSlideshow, presentationControl } = await load()
+        await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+
+        const { isOutputHandedOff } = await import("../helpers/OutputHandoff")
+        expect(isOutputHandedOff("out1")).toBe(true)
+        expect(isOutputHandedOff("second")).toBe(true)
+        // only the one that was on top is turned off, the other has nothing to turn off
+        expect(h.updateValue.mock.calls.filter((c) => c[0].value === false).map((c) => c[0].id)).toEqual(["second"])
+
+        await presentationControl({ action: "stop" })
+        await vi.waitFor(() => expect(h.updateValue.mock.calls.filter((c) => c[0].value === true || c[0].id === "out1").length).toBeGreaterThan(0))
+        // the output configured off comes back as off, the other one on
+        const restored = Object.fromEntries(h.updateValue.mock.calls.slice(1).map((c) => [c[0].id, c[0].value]))
+        expect(restored.out1).toBe(false)
+        expect(restored.second).toBe(true)
+        expect(isOutputHandedOff("out1")).toBe(false)
+    })
+})
+
 describe("projector handoff", () => {
     const aot = (value: boolean) => h.updateValue.mock.calls.filter((c) => c[0].key === "alwaysOnTop" && c[0].value === value).map((c) => c[0].id)
 
@@ -911,6 +936,33 @@ describe("slide pictures", () => {
         await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
         await new Promise((resolve) => setTimeout(resolve, 30))
         expect(stateWithImages().every((entry) => entry.current === null && entry.next === null)).toBe(true)
+    })
+})
+
+describe("a respawned connector", () => {
+    it("that cannot reattach on its first try does not end a live session: the 5 s recovery window decides", async () => {
+        vi.useFakeTimers()
+        try {
+            const { startSlideshow } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1", outputId: "out1" })
+            const show = h.instances[0]
+            let calls = 0
+            show.stat.mockImplementation(async () => {
+                // the new process cannot find our presentation yet (an error), then it can
+                if (calls++ < 2) throw "Presentation not loaded"
+                return { state: "viewing", position: 2, slides: 3 }
+            })
+            h.sent.mockClear()
+
+            await vi.advanceTimersByTimeAsync(5000)
+            await vi.advanceTimersByTimeAsync(4000)
+
+            expect(h.sent.mock.calls.some((c) => c[1]?.id === undefined)).toBe(false)
+            expect(h.updateValue.mock.calls.some((c) => c[0].value === true)).toBe(false)
+            expect(h.sent.mock.calls.some((c) => c[1]?.id === "deck.pptx" && c[1]?.stat?.state === "viewing")).toBe(true)
+        } finally {
+            vi.useRealTimers()
+        }
     })
 })
 

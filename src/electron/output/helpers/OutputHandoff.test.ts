@@ -61,6 +61,24 @@ describe("topmost state of an output window during a handoff", () => {
         expect(onTop().at(-1)).toBe(false)
     })
 
+    it("an output configured off at launch that is switched on mid-deck stays below, and is on after the deck", () => {
+        const window = fakeWindow()
+        // enrolled with the value it had at launch: off
+        setOutputHandoff("projector", true, false)
+
+        applyOutputTopmost(window, "projector", true)
+        expect(onTop()).not.toContain(true)
+
+        expect(endOutputHandoff("projector")).toBe(true)
+        applyOutputTopmost(window, "projector", true)
+        expect(onTop().at(-1)).toBe(true)
+    })
+
+    it("an output enrolled configured off and left alone goes back to off, not on", () => {
+        setOutputHandoff("projector", true, false)
+        expect(endOutputHandoff("projector")).toBe(false)
+    })
+
     it("without a change during the handoff the restore has no value of its own (the caller puts the output back on top)", () => {
         setOutputHandoff("projector", true)
         expect(endOutputHandoff("projector")).toBeUndefined()
