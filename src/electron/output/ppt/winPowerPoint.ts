@@ -1,0 +1,178 @@
+import { spawn, type ChildProcessWithoutNullStreams } from "child_process"
+import path from "path"
+import { isProd } from "../.."
+
+// Our own PowerPoint connector for Windows. The slideshow package's Windows connector builds its JSON without escaping (a quote or
+// backslash in a note breaks info()), writes the ANSI/OEM code page, matches replies first-in-first-out (one lost line shifts every
+// later answer), opens decks with a 200 ms sleep and then uses ActivePresentation (maybe another deck).
+// Here one persistent PowerShell process (winPowerPoint.ps1) talks JSON lines: request {id, cmd, args}, response {id, ok, result|error}.
+// Replies are matched by id, text is UTF-8, and every command works on our own presentation.
+
+export type WinProcess = Pick<ChildProcessWithoutNullStreams, "stdin" | "stdout" | "stderr" | "kill" | "on">
+
+export function getScriptPath() {
+    // packaged: copied to the resources folder by electron-builder (extraResources), dev: next to this file in src
+    return isProd ? path.join(process.resourcesPath, "winPowerPoint.ps1") : path.resolve(__dirname, "../../../../src/electron/output/ppt/winPowerPoint.ps1")
+}
+
+function spawnPowerShell(): WinProcess {
+    return spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-NonInteractive", "-File", getScriptPath()], { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] })
+}
+
+const stepTimeout = 4000
+const openTimeout = 20000
+const maxTimeouts = 2
+
+type Pending = { resolve: (value: any) => void; reject: (reason: any) => void; timer: NodeJS.Timeout }
+
+export class WinPowerPoint {
+    private child: WinProcess | null = null
+    private pending = new Map<number, Pending>()
+    private buffer = ""
+    private nextId = 1
+    private timeouts = 0
+    private target = ""
+    private infoCache: any = null
+
+    constructor(private spawnProcess: () => WinProcess = spawnPowerShell) {}
+
+    private ensure(): WinProcess {
+        if (this.child) return this.child
+
+        const child = this.spawnProcess()
+        this.child = child
+        this.buffer = ""
+        child.stdout.setEncoding("utf8")
+        child.stdout.on("data", (chunk: string) => this.receive(child, chunk))
+        child.stderr?.on("data", () => {})
+        const lost = () => {
+            if (this.child !== child) return
+            this.child = null
+            this.rejectAll("presentation app connector stopped")
+        }
+        child.on("exit", lost)
+        child.on("error", lost)
+        return child
+    }
+
+    private receive(child: WinProcess, chunk: string) {
+        if (this.child !== child) return
+        this.buffer += chunk
+        let index: number
+        while ((index = this.buffer.indexOf("\n")) >= 0) {
+            const line = this.buffer.slice(0, index).trim()
+            this.buffer = this.buffer.slice(index + 1)
+            if (line) this.answer(line)
+        }
+    }
+
+    private answer(line: string) {
+        let message: any
+        try {
+            message = JSON.parse(line)
+        } catch {
+            // a broken line has no id to reject: its request times out on its own
+            return
+        }
+        // matched by id; a late answer to a request that already timed out is ignored
+        const pending = this.pending.get(message?.id)
+        if (!pending) return
+
+        clearTimeout(pending.timer)
+        this.pending.delete(message.id)
+        this.timeouts = 0
+        if (message.ok) pending.resolve(message.result)
+        else pending.reject(String(message.error ?? "Something went wrong with the presentation controller"))
+    }
+
+    private rejectAll(reason: string) {
+        this.pending.forEach((pending) => {
+            clearTimeout(pending.timer)
+            pending.reject(reason)
+        })
+        this.pending.clear()
+    }
+
+    private call(cmd: string, args: string[] = [], timeout = stepTimeout): Promise<any> {
+        return new Promise((resolve, reject) => {
+            let child: WinProcess
+            try {
+                child = this.ensure()
+            } catch (err) {
+                return reject(String(err))
+            }
+
+            const id = this.nextId++
+            const timer = setTimeout(() => {
+                if (!this.pending.delete(id)) return
+                reject("presentation app did not answer")
+                // two timeouts in a row: the process is stuck, start a new one for the next request
+                if (++this.timeouts >= maxTimeouts) {
+                    this.timeouts = 0
+                    this.child = null
+                    this.rejectAll("presentation app connector restarted")
+                    try {
+                        child.kill()
+                    } catch {
+                        // already gone
+                    }
+                }
+            }, timeout)
+            this.pending.set(id, { resolve, reject, timer })
+            child.stdin.write(JSON.stringify({ id, cmd, args }) + "\n", "utf8")
+        })
+    }
+
+    boot() {
+        return this.call("boot", [], openTimeout)
+    }
+    async open(deckPath: string) {
+        this.target = deckPath
+        this.infoCache = null
+        await this.call("open", [deckPath], openTimeout)
+    }
+    start() {
+        return this.call("start", [this.target], openTimeout)
+    }
+    next() {
+        return this.call("next", [this.target])
+    }
+    prev() {
+        return this.call("previous", [this.target])
+    }
+    stop() {
+        return this.call("stop", [this.target])
+    }
+    stat() {
+        return this.call("stat", [this.target])
+    }
+    // titles and notes do not change during a show: read once, then reuse
+    async info() {
+        if (this.infoCache) return this.infoCache
+        const info = await this.call("info", [this.target], openTimeout)
+        this.infoCache = info
+        return info
+    }
+    // closes our own copy only (the script never touches another presentation)
+    async close(deckPath: string = this.target) {
+        if (!deckPath) return
+        await this.call("close", [deckPath])
+    }
+    first() {
+        return Promise.reject("not supported")
+    }
+    last() {
+        return Promise.reject("not supported")
+    }
+    end() {
+        this.rejectAll("presentation app connector ended")
+        const child = this.child
+        this.child = null
+        try {
+            child?.stdin.end()
+            child?.kill()
+        } catch {
+            // already gone
+        }
+    }
+}

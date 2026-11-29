@@ -13,6 +13,7 @@ const h = vi.hoisted(() => ({
     openError: undefined as any,
     closeDeck: vi.fn(async () => {}),
     copies: [] as string[],
+    winCreated: 0,
     cleanup: vi.fn(async () => {}),
     expectedDeck: null as any
 }))
@@ -57,6 +58,17 @@ vi.mock("./macPowerPoint", async () => {
         }
     }
 })
+vi.mock("./winPowerPoint", async () => {
+    const { default: Slideshow } = await import("slideshow")
+    return {
+        WinPowerPoint: class {
+            constructor() {
+                h.winCreated++
+                return new (Slideshow as any)()
+            }
+        }
+    }
+})
 vi.mock("./deckCopy", () => ({
     createDeckCopy: async (original: string, token: string) => {
         h.copies.push(original)
@@ -88,6 +100,7 @@ beforeEach(() => {
     h.openError = undefined
     h.closeDeck.mockClear()
     h.copies.length = 0
+    h.winCreated = 0
     h.cleanup.mockClear()
     h.expectedDeck = null
     h.stat = { state: "viewing", position: 3, slides: 3 }
@@ -409,6 +422,17 @@ describe("opening decks", () => {
             await startSlideshow({ path: "deckB.pptx", program: "PowerPoint", token: "t2" })
 
             expect(h.closeDeck).toHaveBeenCalledWith("powerpoint", "/tmp/freeshow-ppt/deckA (FreeShow t1).pptx")
+        } finally {
+            platform.mockRestore()
+        }
+    })
+
+    it("uses our own connector on Windows, not the package", async () => {
+        const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32")
+        try {
+            const { startSlideshow } = await load()
+            await startSlideshow({ path: "deck.pptx", program: "PowerPoint", token: "t1" })
+            expect(h.winCreated).toBe(1)
         } finally {
             platform.mockRestore()
         }

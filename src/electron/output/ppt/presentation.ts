@@ -6,8 +6,8 @@ import { sendToMain } from "../../IPC/main"
 import { closeDeck } from "./closeDeck"
 import { cleanupDeckCopies, createDeckCopy } from "./deckCopy"
 import { compareDeck, readDeckInfo } from "./deckInfo"
-import { decodeConnectorText } from "./connectorText"
 import { MacPowerPoint } from "./macPowerPoint"
+import { WinPowerPoint } from "./winPowerPoint"
 import { OutputHelper } from "../OutputHelper"
 import { OutputValues } from "../helpers/OutputValues"
 
@@ -163,9 +163,19 @@ async function initPresentation(path: string, program = "powerpoint") {
     }
 
     try {
+        // a connector of an earlier launch is finished first (the Windows one is a PowerShell process)
+        try {
+            currentSlideshow?.end()
+        } catch {
+            // already ended
+        }
+
         if (process.platform === "darwin" && program === "powerpoint") {
             // our own connector: the package's Mac connector cannot open decks and plays presentations[0]
             currentSlideshow = new MacPowerPoint() as unknown as Slideshow
+        } else if (process.platform === "win32" && program === "powerpoint") {
+            // our own connector: the package's Windows connector breaks on quotes in notes, loses non-ANSI text and plays ActivePresentation
+            currentSlideshow = new WinPowerPoint() as unknown as Slideshow
         } else {
             currentSlideshow = new Slideshow(program, isProd)
 
@@ -216,7 +226,7 @@ async function initPresentation(path: string, program = "powerpoint") {
         try {
             // macOS: our own close that never saves. Elsewhere the package close is fine, it is our copy.
             if (process.platform === "darwin") await closeDeck(program, previous)
-            else await currentSlideshow.close()
+            else await (currentSlideshow as any).close(previous)
         } catch (err) {
             if (err !== "still no active presentation" && !String(err).includes("No presentation loaded") && err !== "application still not running") console.error("CLOSE", err)
         }
@@ -423,6 +433,6 @@ async function updateState() {
 // titles and notes are read by index, so they must always be arrays
 export function normalizeInfo(info: any) {
     const data = info && typeof info === "object" ? info : {}
-    const list = (value: unknown) => (Array.isArray(value) ? value.map((text) => decodeConnectorText(text)) : [])
+    const list = (value: unknown) => (Array.isArray(value) ? value.map((text) => (typeof text === "string" ? text : "")) : [])
     return { ...data, titles: list(data.titles), notes: list(data.notes) }
 }

@@ -17,6 +17,10 @@ module.exports = {
             from: "node_modules/slideshow/",
             to: "slideshow",
             filter: ["connector-*"]
+        },
+        {
+            from: "src/electron/output/ppt/winPowerPoint.ps1",
+            to: "winPowerPoint.ps1"
         }
     ],
     win: {
