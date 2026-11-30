@@ -5,6 +5,7 @@
     import { getAccess } from "../../utils/profile"
     import { send } from "../../utils/request"
     import { hasStageVideoItems } from "../../utils/runtimeGuards"
+    import ItemAddMenu from "../edit/ItemAddMenu.svelte"
     import { getSortedStageItems, shouldItemBeShown } from "../edit/scripts/itemHelpers"
     import { clone } from "../helpers/array"
     import { history } from "../helpers/history"
@@ -188,17 +189,19 @@
     </div> -->
 
     {#if edit && stageLayoutId}
-        {#if !hasStageOutput}
-            <FloatingInputs side="left" onlyOne>
+        <!-- the add button sits bottom right, so the zoom and the stage output button share the left side (as upstream) -->
+        <FloatingInputs side="left" onlyOne>
+            {#if !hasStageOutput}
                 <MaterialButton icon="autofill" title="stage.create_stage_output" on:click={createStageOutput}>
                     <T id="stage.create_stage_output" />
                 </MaterialButton>
-            </FloatingInputs>
-        {/if}
+            {/if}
 
-        <FloatingInputs>
-            <MaterialZoom columns={zoom} min={0.2} max={4} defaultValue={1} addValue={0.1} on:change={updateZoom} />
+            <MaterialZoom hidden={!hasStageOutput} columns={zoom} min={0.2} max={4} defaultValue={1} addValue={0.1} on:change={updateZoom} />
         </FloatingInputs>
+
+        <!-- adds text boxes, slide text, clocks and the other stage items -->
+        <ItemAddMenu isLocked={readOnly} />
     {/if}
 </div>
 
@@ -208,6 +211,7 @@
         height: 100%;
         display: flex;
         flex-direction: column;
+        position: relative;
         /* overflow: hidden; */
     }
 

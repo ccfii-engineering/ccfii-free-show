@@ -87,6 +87,8 @@ jobs:
         name: "Publish MacOS"
         runs-on: blacksmith-6vcpu-macos-15
         needs: publish_windows
+        # a push whose commit message contains [windows-only] releases the Windows installer alone
+        if: ${{ !contains(github.event.head_commit.message, '[windows-only]') }}
 
         steps:
             - name: Check out Git repository
