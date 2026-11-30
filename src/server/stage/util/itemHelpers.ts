@@ -3,6 +3,7 @@ import type { Variable } from "../../../types/Main"
 import type { Condition, ConditionValue, Item, LayoutRef } from "../../../types/Show"
 import { StageItem, StageLayout } from "../../../types/Stage"
 import { keysToID, sortByName } from "../../common/util/helpers"
+import { getStyles } from "../../common/util/style"
 import { getCurrentTimerValue } from "../../common/util/time"
 import { getDynamicValue, getLayoutRef, replaceDynamicValues } from "../helpers/show"
 import { getItemText } from "../helpers/textStyle"
@@ -250,4 +251,30 @@ function getVariableValue(dynamicId: string, ref: any = null) {
     }
 
     return ""
+}
+
+// Labels sit above their item. Return false when that space is off screen or covered by another item,
+// so the label can be drawn inside the item instead. All values are in layout pixels.
+export function labelHasRoomAbove(stageLayout: StageLayout | null, id: string, labelHeight: number) {
+    const items = stageLayout?.items || {}
+    const rect = getItemRect(items[id]?.style)
+    if (!rect || rect.top < labelHeight) return false
+
+    const bandTop = rect.top - labelHeight
+    return !Object.entries(items).some(([otherId, other]) => {
+        if (otherId === id || (!other?.type && other?.enabled === false)) return false // same filter Slide.svelte renders with
+        const o = getItemRect(other?.style)
+        if (!o) return false
+
+        const overlapsX = o.left < rect.left + rect.width && o.left + o.width > rect.left
+        const overlapsY = o.top < rect.top && o.top + o.height > bandTop
+        return overlapsX && overlapsY
+    })
+}
+
+function getItemRect(style: string | undefined) {
+    const s = getStyles(style, true)
+    const rect = { left: Number(s.left), top: Number(s.top), width: Number(s.width), height: Number(s.height) }
+    if (Object.values(rect).some((v) => !isFinite(v))) return null
+    return rect
 }

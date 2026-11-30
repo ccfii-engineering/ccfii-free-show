@@ -104,7 +104,7 @@
 
     .circle {
         --percentage: 100;
-        --lineWidth: 22px;
+        --lineWidth: calc(22px * var(--scale, 1));
         --color: white;
 
         height: 100%;

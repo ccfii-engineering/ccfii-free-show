@@ -45,3 +45,17 @@ export function removeText(string: string): string {
     // .replace(/\D.+/g, "")
     return string.replace(/[^0-9.-]/g, "")
 }
+
+// multiply every px value in a style string by `scale` (keys in `skip` keep their value)
+export function scaleStylePx(style: string, scale: number, skip: string[] = []): string {
+    if (typeof style !== "string" || scale === 1 || !isFinite(scale) || scale <= 0) return style
+
+    return style
+        .split(";")
+        .map((declaration) => {
+            const key = declaration.slice(0, declaration.indexOf(":")).trim()
+            if (skip.includes(key)) return declaration
+            return declaration.replace(/(-?\d*\.?\d+)px/g, (_, value) => Math.round(Number(value) * scale * 100) / 100 + "px")
+        })
+        .join(";")
+}

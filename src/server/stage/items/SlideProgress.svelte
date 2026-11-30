@@ -94,7 +94,7 @@
 
     .groups {
         display: flex;
-        gap: 15px;
+        gap: calc(15px * var(--scale, 1));
         flex-wrap: wrap;
     }
     .groups.column {

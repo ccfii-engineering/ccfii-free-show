@@ -3,15 +3,16 @@
     import type { StageLayout } from "../../../types/Stage"
     import Center from "../../common/components/Center.svelte"
     import Icon from "../../common/components/Icon.svelte"
-    import autosize from "../../common/util/autosize"
+    import autosize, { MAX_FONT_SIZE } from "../../common/util/autosize"
     import { keysToID, sortByName } from "../../common/util/helpers"
-    import { getStyles } from "../../common/util/style"
+    import { getStyles, scaleStylePx } from "../../common/util/style"
     import Clock from "../items/Clock.svelte"
     import PptText from "../items/PptText.svelte"
     import SlideNotes from "../items/SlideNotes.svelte"
     import SlideProgress from "../items/SlideProgress.svelte"
     import SlideText from "../items/SlideText.svelte"
     import VideoTime from "../items/VideoTime.svelte"
+    import { labelHasRoomAbove } from "../util/itemHelpers"
     import { activeTimers, background, output, outputSlideCache, pptState, progressData, stream, timers, variables } from "../util/stores"
     import MediaOutput from "./MediaOutput.svelte"
     import PreviewCanvas from "./PreviewCanvas.svelte"
@@ -37,7 +38,10 @@
     onDestroy(() => clearInterval(todayInterval))
 
     let itemStyles: any = getStyles(item.style, true)
-    $: fontSize = Number(itemStyles?.["font-size"] || 0) || 100 // item.autoFontSize ||
+    // everything except the item's box scales with the window (the box uses the separate x/y ratios below)
+    const SCALE_SKIP = ["top", "left", "width", "height"]
+    $: baseFontSize = Number(itemStyles?.["font-size"] || 0) || 100 // item.autoFontSize ||
+    $: fontSize = baseFontSize * scale
 
     // dynamic resolution
     let resolution = { width: window.innerWidth, height: window.innerHeight }
@@ -50,19 +54,26 @@
         return style.slice(0, fontSizeIndex) + style.slice(style.indexOf(";", fontSizeIndex) + 1)
     }
 
-    // custom dynamic size
-    // WIP this does not update when window size changes...
+    // stretch the 1920x1080 layout to the window (Slide.svelte remounts this component when the window is resized)
+    const widthRatio = resolution.width / 1920 || 1
+    const heightRatio = resolution.height / 1080 || 1
+    const scale = Math.min(widthRatio, heightRatio) // uniform scale for fonts, strokes, paddings, ...
     let newSizes = `;
-        top: ${Math.min(itemStyles.top, (itemStyles.top / 1080) * resolution.height)}px;
-        left: ${Math.min(itemStyles.left, (itemStyles.left / 1920) * resolution.width)}px;
-        width: ${Math.min(itemStyles.width, (itemStyles.width / 1920) * resolution.width)}px;
-        height: ${Math.min(itemStyles.height, (itemStyles.height / 1080) * resolution.height)}px;
+        top: ${itemStyles.top * heightRatio}px;
+        left: ${itemStyles.left * widthRatio}px;
+        width: ${itemStyles.width * widthRatio}px;
+        height: ${itemStyles.height * heightRatio}px;
     `
+
+    // labels scale with the layout and move inside the item when there is no room above it
+    const labelFontSize = Math.max(14, Math.round(42 * scale))
+    const labelHeight = (labelFontSize * 1.25 + 3 * scale) / heightRatio
+    $: labelInside = !labelHasRoomAbove(stageLayout, id, labelHeight)
 
     let alignElem: HTMLElement | undefined
     let size = 100
-    $: if (alignElem && (item || $progressData)) size = autosize(alignElem, { type: "growToFit", textQuery: ".autoFontSize" })
-    $: autoSize = fontSize !== 100 ? Math.max(fontSize, size) : size
+    $: if (alignElem && (item || $progressData)) size = autosize(alignElem, { type: "growToFit", textQuery: ".autoFontSize", maxFontSize: MAX_FONT_SIZE * scale })
+    $: autoSize = baseFontSize !== 100 ? Math.max(fontSize, size) : size
 
     $: slideOffset = item.type ? Number(item.slideOffset || 0) : id.includes("next") ? 1 : 0
 
@@ -102,10 +113,11 @@
         textStyle = ""
 
         Object.entries(styles).forEach(([key, value]) => {
-            if (textStyleKeys.includes(key)) textStyle += `${key}: ${value};`
+            const scaled = scaleStylePx(value, SCALE_SKIP.includes(key) ? 1 : scale)
+            if (textStyleKeys.includes(key)) textStyle += `${key}: ${scaled};`
             else if (key === "font-size" && isSlideTextWithAutosize) {
                 // Skip font-size for autosize items - let Textbox's autosize compute it
-            } else itemStyle += `${key}: ${value};`
+            } else itemStyle += `${key}: ${scaled};`
         })
     }
 
@@ -115,9 +127,9 @@
 
 <!-- style + (id.includes("current_output") ? "" : newSizes) -->
 <!-- {show.settings.autoStretch === false ? '' : newSizes} -->
-<div class="item" class:border={stageLayout?.settings.labels} class:isDisabledVariable style="{itemStyle}{id.includes('slide') && !id.includes('tracker') ? '' : textStyle}{newSizes}--labelColor: {stageLayout?.settings?.labelColor || '#d0a853'};{fixedWidth}">
+<div class="item" class:border={stageLayout?.settings.labels} class:labelInside={stageLayout?.settings.labels && labelInside} class:isDisabledVariable style="{itemStyle}{id.includes('slide') && !id.includes('tracker') ? '' : textStyle}{newSizes}--labelColor: {stageLayout?.settings?.labelColor || '#d0a853'};--labelHeight: {Math.ceil(labelFontSize * 1.25)}px;--scale: {scale};{fixedWidth}">
     {#if stageLayout?.settings.labels}
-        <div class="label">{item.label || ""}</div>
+        <div class="label" class:inside={labelInside} style="font-size: {labelFontSize}px;">{item.label || ""}</div>
     {/if}
 
     <div bind:this={alignElem} class="align" style="--align: {item.align};--text-align: {item.alignX};{item.type !== 'slide_text' || item.keepStyle ? 'height: 100%;' : ''}">
@@ -203,7 +215,7 @@
     }
 
     .item.border {
-        outline: 3px solid var(--labelColor);
+        outline: calc(3px * var(--scale, 1)) solid var(--labelColor);
         outline-offset: 0;
     }
 
@@ -229,7 +241,7 @@
     .label {
         position: absolute;
         top: 0;
-        transform: translateY(calc(-100% - 3px));
+        transform: translateY(calc(-100% - 3px * var(--scale, 1)));
         width: 100%;
 
         background: rgb(0 0 0 / 0.4);
@@ -251,23 +263,20 @@
         word-spacing: normal;
     }
 
+    .label.inside {
+        transform: none;
+        z-index: 1;
+    }
+    /* keep the content below an inside label so the label does not cover the first line */
+    .item.labelInside .align {
+        box-sizing: border-box;
+        padding-top: var(--labelHeight);
+    }
+
     .align :global(.item .align) {
         align-items: var(--align);
     }
     .align :global(.item .align .lines) {
         text-align: var(--text-align);
-    }
-
-    /* phone view */
-    @media (max-width: 1000px) {
-        .label {
-            font-size: 24px;
-        }
-    }
-
-    @media (max-width: 500px) {
-        .label {
-            font-size: 18px;
-        }
     }
 </style>

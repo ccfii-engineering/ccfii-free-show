@@ -3,9 +3,9 @@
     import type { Item } from "../../../types/Show"
     import Button from "../../common/components/Button.svelte"
     import Icon from "../../common/components/Icon.svelte"
-    import autosize from "../../common/util/autosize"
+    import autosize, { MAX_FONT_SIZE } from "../../common/util/autosize"
     import { createVirtualBreaks } from "../../common/util/show"
-    import { getStyles } from "../../common/util/style"
+    import { getStyles, scaleStylePx } from "../../common/util/style"
     import { getDynamicValue, replaceDynamicValues } from "../helpers/show"
     import Clock from "../items/Clock.svelte"
     import { send } from "../util/socket"
@@ -30,7 +30,9 @@
 
     // dynamic resolution
     let resolution = { width: window.innerWidth, height: window.innerHeight }
-    let itemStyle = item.style
+    // uniform scale for px values (the "Keep Style" canvas is scaled as one picture, so it stays 1 there)
+    const scale = originalStyle ? 1 : Math.min(resolution.width / 1920, resolution.height / 1080) || 1
+    let itemStyle = scaleStylePx(item.style, scale, ["top", "left", "width", "height"])
     let itemStyles: any = getStyles(item.style, true)
     // custom dynamic size
     let newSizes = `;
@@ -45,8 +47,8 @@
     $: lineGap = item?.specialStyle?.lineGap
     $: lineRadius = item?.specialStyle?.lineRadius || 0
     $: lineBg = item?.specialStyle?.lineBg
-    $: lineStyleBox = lineGap ? `gap: ${lineGap}px;` : ""
-    $: lineStyle = (lineRadius ? `border-radius: ${lineRadius}px;` : "") + (lineBg ? `background: ${lineBg};` : "")
+    $: lineStyleBox = lineGap ? `gap: ${lineGap * scale}px;` : ""
+    $: lineStyle = (lineRadius ? `border-radius: ${lineRadius * scale}px;` : "") + (lineBg ? `background: ${lineBg};` : "")
 
     // AUTO SIZE
 
@@ -73,8 +75,9 @@
 
         if (stageItem?.type !== "text") type = stageItem?.textFit || "growToFit"
         let itemFontSize = Number(getStyles(stageItem?.style, true)?.["font-size"] || "") || 100
-        defaultFontSize = itemFontSize
-        if (type === "growToFit" && itemFontSize !== 100) maxFontSize = itemFontSize
+        defaultFontSize = itemFontSize * scale
+        maxFontSize = MAX_FONT_SIZE * scale
+        if (type === "growToFit" && itemFontSize !== 100) maxFontSize = itemFontSize * scale
 
         let textQuery = ""
         if ((item.type || "text") === "text") {
@@ -110,7 +113,7 @@
             negativeChords
                 .sort((a: any, b: any) => b.pos - a.pos)
                 .forEach((chord: any, i: number) => {
-                    html += `<span class="chord" style="transform: translateX(calc(-100% - ${60 * (i + 1)}px));">${chord.key}</span>`
+                    html += `<span class="chord" style="transform: translateX(calc(-100% - ${60 * (i + 1) * scale}px));">${chord.key}</span>`
                 })
 
             let index = 0
@@ -134,7 +137,7 @@
             chords
                 .sort((a: any, b: any) => a.pos - b.pos)
                 .forEach((chord: any, i: number) => {
-                    html += `<span class="chord" style="transform: translateX(${60 * (i + 1)}px);">${chord.key}</span>`
+                    html += `<span class="chord" style="transform: translateX(${60 * (i + 1) * scale}px);">${chord.key}</span>`
                 })
 
             if (!html) return
@@ -270,7 +273,7 @@
     })
 
     $: chordFontSize = chordLines.length ? (stageItem?.chords?.size || stageItem?.chordsData?.size || 60) * 0.65 : 0
-    $: chordsStyle = `--chord-size: ${chordLines.length ? fontSize * (chordFontSize / 100) : "undefined"}px;--chord-color: ${stageItem?.chords?.color || stageItem?.chordsData?.color || "#FF851B"};`
+    $: chordsStyle = `--chord-size: ${chordLines.length ? fontSize * (chordFontSize / 100) : "undefined"}px;--chord-color: ${stageItem?.chords?.color || stageItem?.chordsData?.color || "#FF851B"};--scale: ${scale};`
 
     function press() {
         if (!item.button?.press) return
@@ -488,7 +491,7 @@
                     {#if !maxLines || i < maxLines}
                         <!-- WIP chords are way bigger than stage preview for some reason -->
                         {#if chordLines[i]}
-                            <div class:first={i === 0} class="break chords" style="--font-size: {fontSize}px;--offsetY: {stageItem?.chords?.offsetY || 0}px;">
+                            <div class:first={i === 0} class="break chords" style="--font-size: {fontSize}px;--offsetY: {(stageItem?.chords?.offsetY || 0) * scale}px;">
                                 {@html chordLines[i]}
                             </div>
                         {/if}
@@ -497,9 +500,9 @@
                                 {@const value = text.value?.replaceAll("\n", "<br>") || "<br>"}
                                 {#key updateDynamic}
                                     {#await replaceDynamicValues(value)}
-                                        <span style="{style ? text.style + (fontSize ? 'font-size: ' + fontSize + 'px;' : '') : 'font-size: ' + fontSize + 'px;'}{customStyle}">{@html getDynamicValue(value)}</span>
+                                        <span style="{style ? scaleStylePx(text.style, scale) + (fontSize ? 'font-size: ' + fontSize + 'px;' : '') : 'font-size: ' + fontSize + 'px;'}{customStyle}">{@html getDynamicValue(value)}</span>
                                     {:then newValue}
-                                        <span style="{style ? text.style + (fontSize ? 'font-size: ' + fontSize + 'px;' : '') : 'font-size: ' + fontSize + 'px;'}{customStyle}">{@html newValue}</span>
+                                        <span style="{style ? scaleStylePx(text.style, scale) + (fontSize ? 'font-size: ' + fontSize + 'px;' : '') : 'font-size: ' + fontSize + 'px;'}{customStyle}">{@html newValue}</span>
                                     {/await}
                                 {/key}
                             {/each}
@@ -666,13 +669,13 @@
         font-size: var(--chord-size) !important;
         font-weight: bold;
 
-        transform: translate(0, calc(-55% - 2px - var(--offsetY)));
+        transform: translate(0, calc(-55% - 2px * var(--scale, 1) - var(--offsetY)));
         line-height: initial;
         z-index: 2;
     }
     .break.chords {
         line-height: 0.5em;
-        max-height: 15px;
+        max-height: calc(15px * var(--scale, 1));
         position: relative;
 
         /* reset */
@@ -688,7 +691,7 @@
         overflow: visible;
     }
     .lines {
-        line-height: calc(var(--chord-size) * 1.2 + 4px) !important;
+        line-height: calc(var(--chord-size) * 1.2 + 4px * var(--scale, 1)) !important;
     }
 
     /* custom svg icon */
