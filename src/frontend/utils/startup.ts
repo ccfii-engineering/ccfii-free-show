@@ -11,6 +11,7 @@ import { startTracking } from "./analytics"
 import { wait, waitUntilValueIsDefined } from "./common"
 import { getDefaultElements } from "./createData"
 import { watchOutputBackgrounds } from "../outputState/playbackStore"
+import { startOutputVideoAudioFollower } from "../audio/routing/outputVideoAudioFollower"
 import { setLanguage } from "./language"
 import { setupCloudSync } from "./cloudSync"
 import { storeSubscriber } from "./listeners"
@@ -73,6 +74,7 @@ async function startupMain() {
     storeSubscriber()
     startOutputStatePublisher()
     watchOutputBackgrounds()
+    startOutputVideoAudioFollower()
     remoteListen()
     checkStartupActions()
     startTracking()

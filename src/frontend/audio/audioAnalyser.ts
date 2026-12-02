@@ -8,6 +8,7 @@ import { AudioProcessor, PitchShiftNode } from "./audioProcessor"
 import { AudioSender } from "./audioSender"
 import { AudioInputCapture } from "./routing/audioInputCapture"
 import { AudioRoutingManager } from "./routing/audioRoutingManager"
+import { getAudioSourceVolumeTargetKeys } from "./audioSourceVolume"
 
 // NOTE: we don't have access to analyse audio from Website/YouTube/Vimeo (But the "Desktop audio" input is a good workaround)
 
@@ -23,6 +24,7 @@ export class AudioAnalyser {
     private static sources: { [key: string]: AudioNode } = {}
     private static processors: { [key: string]: PitchShiftNode } = {}
     private static gainNodes: { [key: string]: GainNode } = {}
+    private static sourceRoutes: { [key: string]: { id: string; outputId?: string } } = {}
 
     // Reusable static buffer to prevent GC allocations during level checks
     private static volumeBuffer = new Float32Array(256)
@@ -86,7 +88,7 @@ export class AudioAnalyser {
         }
     }
 
-    static async attach(id: string, audio: HTMLMediaElement | MediaStream, outputId?: string) {
+    static async attach(id: string, audio: HTMLMediaElement | MediaStream, outputId?: string, mediaId = id) {
         const key = outputId ? `${id}_${outputId}` : id
         if (this.sources[key]) return
 
@@ -100,6 +102,7 @@ export class AudioAnalyser {
         try {
             source = this.createSourceNode(audio)
             this.sources[key] = source
+            this.sourceRoutes[key] = { id, outputId }
         } catch (err) {
             console.error("Could not create media source:", err)
             return
@@ -130,7 +133,7 @@ export class AudioAnalyser {
             const audioPlaying = playingAudioMap[id]
             const videoPlaying = get(playingVideos).some((v) => v.path === id)
             const isMic = audio instanceof MediaStream || (audioPlaying && audioPlaying.isMic === true)
-            const isVideo = audio instanceof HTMLVideoElement || videoPlaying
+            const isVideo = audio instanceof HTMLVideoElement || videoPlaying || !!outputId
 
             // Route audio to configured mergers
             this.connectToSinks(processor, id, outputId)
@@ -145,7 +148,7 @@ export class AudioAnalyser {
                 }, 100)
             }
 
-            const mediaData = get(media)[id]
+            const mediaData = get(media)[mediaId]
             if (mediaData) {
                 const pitch = mediaData.pitch ?? 0
                 const tempo = mediaData.tempo ?? 1
@@ -168,18 +171,17 @@ export class AudioAnalyser {
         if (this.ac.state === "suspended") {
             this.ac.resume().catch(() => {})
         }
-        this.sourceVolumes[id] = volume
-        if (outputId) this.sourceVolumes[`${id}_${outputId}`] = volume
+        const outputKey = outputId ? `${id}_${outputId}` : null
+        if (outputKey) this.sourceVolumes[outputKey] = volume
+        else this.sourceVolumes[id] = volume
 
-        const keys = Object.keys(this.gainNodes)
+        const keys = getAudioSourceVolumeTargetKeys(id, outputId, Object.keys(this.gainNodes))
         for (let i = 0; i < keys.length; i++) {
             const k = keys[i]
-            if (k === id || k.startsWith(`${id}_`)) {
-                this.sourceVolumes[k] = volume
-                const gainNode = this.gainNodes[k]
-                if (gainNode) {
-                    gainNode.gain.setValueAtTime(volume, this.ac.currentTime)
-                }
+            this.sourceVolumes[k] = volume
+            const gainNode = this.gainNodes[k]
+            if (gainNode) {
+                gainNode.gain.setValueAtTime(volume, this.ac.currentTime)
             }
         }
     }
@@ -208,8 +210,10 @@ export class AudioAnalyser {
 
         const processor = this.processors[key]
         const audioPlaying = get(playingAudio)[id]
+        const videoPlaying = get(playingVideos).some((video) => video.path === id)
         const isMic = audioPlaying?.isMic === true || id.startsWith("mic_sub_")
-        const nodeKey = isMic ? id : id === "metronome" ? "metronome" : "drawer_audio"
+        const isVideo = videoPlaying || id.startsWith("output_win_sub_") || !!outputId
+        const nodeKey = isMic ? id : id === "metronome" ? "metronome" : isVideo ? "output_window" : "drawer_audio"
         const specificInputId = outputId ? `output_win_sub_${outputId}` : null
 
         this.disconnectGain(processor || source, id, outputId)
@@ -253,8 +257,9 @@ export class AudioAnalyser {
         }
 
         delete this.sourceVolumes[key]
-        delete this.sourceVolumes[id]
+        if (!outputId) delete this.sourceVolumes[id]
         delete this.sources[key]
+        delete this.sourceRoutes[key]
 
         const isSourceStillUsed = Object.values(this.sources).some((node) => node === source)
         if (!isSourceStillUsed) {
@@ -370,7 +375,8 @@ export class AudioAnalyser {
                 if (!isMic) {
                     processor.output.connect(this.splitter)
                 }
-                this.connectGain(processor, id)
+                const route = this.sourceRoutes[id]
+                this.connectGain(processor, route?.id ?? id, route?.outputId)
             } catch (err) {
                 console.error(`Failed to reconnect source ${id}:`, err)
             }

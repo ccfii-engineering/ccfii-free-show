@@ -20,6 +20,7 @@ import { getRecentlyUsedProjects, openProject } from "../components/show/project
 import { importFromClipboard } from "../converters/importHelpers"
 import { addSection } from "../converters/project"
 import { requestMain, sendMain } from "../IPC/main"
+import { getPlaybackSnapshot } from "../outputState/playbackStore"
 import { changeSlidesView } from "../show/slides"
 import { activeDrawerTab, activeEdit, activeFocus, activePage, activePopup, activeProject, activeStage, alertMessage, audioChannelsData, contextActive, drawer, editMode, focusedArea, focusMode, guideActive, media, os, outLocked, outputs, playingVideoState, projects, quickSearchActive, refreshEditSlide, selected, showRecentlyUsedProjects, special, spellcheck, styles, timelineRecordingAction, topContextActive } from "../stores"
 import { audioExtensions, imageExtensions, videoExtensions } from "../values/extensions"
@@ -497,6 +498,14 @@ export async function togglePlayingMedia(e: Event | null = null, back = false, a
             const key = `${currentlyPlaying}_${outputId}`
             const videoData = get(playingVideoState)[key] || {}
             if (videoData.type && videoData.type !== "background") return
+
+            if (type === "video" && backgroundType !== "player") {
+                const snapshot = getPlaybackSnapshot(outputId)
+                const paused = snapshot?.identity === currentlyPlaying ? snapshot.paused : videoData.paused
+                if (paused) VideoPlayer.play(currentlyPlaying, outputId)
+                else VideoPlayer.pause(currentlyPlaying, outputId)
+                return
+            }
 
             VideoPlayer.start(currentlyPlaying, { paused: !videoData.paused }, [outputId])
             return

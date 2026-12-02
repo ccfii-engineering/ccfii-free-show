@@ -29,6 +29,84 @@ test("ordinary Presentation Output displays selected video backgrounds", async (
     }
 })
 
+test("video audio reaches the output, main, and speakers meters and clears with playback", async () => {
+    const { electronApp, dataFolder, settingsFolder, outputWindow, mainWindow } = await launchWithVideoFixture([], true)
+
+    try {
+        await mainWindow.locator("button#media").click()
+        await mainWindow.getByText("Add folder", { exact: true }).first().click()
+        await mainWindow.getByText(path.basename(dataFolder.name), { exact: true }).first().click()
+        const toneMediaCard = mainWindow.locator('#media.selectElem[data-item*="output-tone.webm"]')
+        await expect(toneMediaCard).toHaveCount(1)
+        await toneMediaCard.click()
+
+        const outputVideo = outputWindow.locator('video[src*="output-tone.webm"]')
+        await expect(outputVideo).toHaveCount(1)
+        await expect.poll(async () => await outputVideo.evaluate((video: HTMLVideoElement) => video.readyState >= 2 && !video.paused), { message: "tone video is playing in Presentation Output" }).toBe(true)
+
+        const outputId = await outputWindow.locator("[data-output-coordinator]").getAttribute("data-output-coordinator")
+        if (!outputId) throw new Error("Output window coordinator did not expose its output ID")
+
+        const apiUrl = await startApiServer(mainWindow)
+        await expect.poll(async () => (await queryAPI(apiUrl, "get_playing_video_state")).duration, { message: "tone video publishes playback state" }).toBeGreaterThan(1)
+
+        await mainWindow.locator('button[data-title^="Settings"]').click()
+        await mainWindow.locator(".left #button").filter({ hasText: "Audio" }).click()
+
+        const meters = [
+            { name: "Presentation Output input", node: mainWindow.locator(`[data-node-id="output_win_sub_${outputId}"]`) },
+            { name: "Main channel", node: mainWindow.locator('[data-node-id="main"]') },
+            { name: "Speakers output", node: mainWindow.locator('[data-node-id="speaker_default"]') }
+        ]
+        for (const meter of meters) {
+            await expect(meter.node, `${meter.name} is rendered in Settings Audio`).toHaveCount(1)
+            await expect.poll(async () => await meter.node.locator(".signal-dot").count(), { message: `${meter.name} has signal indicators` }).toBeGreaterThan(0)
+        }
+
+        // Start unmuted regardless of the media item's saved/default mute value.
+        const state = await queryAPI(apiUrl, "get_playing_video_state")
+        if (state.muted) await queryAPI(apiUrl, "toggle_media_mute")
+        await expect.poll(async () => (await queryAPI(apiUrl, "get_playing_video_state")).muted, { message: "video is unmuted before mute check" }).toBe(false)
+        for (const meter of meters) {
+            await expect.poll(async () => await meter.node.locator(".signal-dot.active").count(), { message: `${meter.name} receives unmuted tone` }).toBeGreaterThan(0)
+        }
+
+        await queryAPI(apiUrl, "toggle_playing_media")
+        await expect.poll(async () => (await queryAPI(apiUrl, "get_playing_video_state")).paused, { message: "video pauses" }).toBe(true)
+        for (const meter of meters) {
+            await expect.poll(async () => await meter.node.locator(".signal-dot.active").count(), { message: `${meter.name} falls silent while paused` }).toBe(0)
+        }
+
+        await queryAPI(apiUrl, "toggle_playing_media")
+        await expect.poll(async () => (await queryAPI(apiUrl, "get_playing_video_state")).paused, { message: "video resumes" }).toBe(false)
+        for (const meter of meters) {
+            await expect.poll(async () => await meter.node.locator(".signal-dot.active").count(), { message: `${meter.name} receives tone after resume` }).toBeGreaterThan(0)
+        }
+
+        await queryAPI(apiUrl, "toggle_media_mute")
+        await expect.poll(async () => (await queryAPI(apiUrl, "get_playing_video_state")).muted, { message: "video mute state updates" }).toBe(true)
+        for (const meter of meters) {
+            await expect.poll(async () => await meter.node.locator(".signal-dot.active").count(), { message: `${meter.name} falls silent when muted` }).toBe(0)
+        }
+
+        await queryAPI(apiUrl, "toggle_media_mute")
+        await expect.poll(async () => (await queryAPI(apiUrl, "get_playing_video_state")).muted, { message: "video unmutes again" }).toBe(false)
+        for (const meter of meters) {
+            await expect.poll(async () => await meter.node.locator(".signal-dot.active").count(), { message: `${meter.name} receives tone after unmute` }).toBeGreaterThan(0)
+        }
+
+        await queryAPI(apiUrl, "clear_background")
+        await expect(outputVideo).toHaveCount(0)
+        for (const meter of meters) {
+            await expect.poll(async () => await meter.node.locator(".signal-dot.active").count(), { message: `${meter.name} is silent after clearing playback` }).toBe(0)
+        }
+    } finally {
+        await closeElectron(electronApp)
+        dataFolder.removeCallback()
+        settingsFolder.removeCallback()
+    }
+})
+
 test("DOM video publishes one canonical snapshot to public endpoints and resets when cleared", async () => {
     const { electronApp, dataFolder, settingsFolder, outputWindow, mainWindow } = await launchWithVideoFixture()
 
@@ -284,7 +362,7 @@ test("an unavailable source reaches a bounded failure and a valid source recover
     }
 })
 
-async function launchWithVideoFixture(extraArgs: string[] = []) {
+async function launchWithVideoFixture(extraArgs: string[] = [], withToneFixture = false) {
     const settingsFolder = tmp.dirSync({ unsafeCleanup: true })
     const dataFolder = tmp.dirSync({ unsafeCleanup: true })
     seedWindowConfig(settingsFolder.name)
@@ -292,6 +370,10 @@ async function launchWithVideoFixture(extraArgs: string[] = []) {
     execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=red:s=320x180:r=24", "-t", "1.5", "-c:v", "libvpx-vp9", "-an", loopMediaPath])
     const secondMediaPath = path.join(dataFolder.name, "output-second.webm")
     execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=blue:s=320x180:r=24", "-t", "3", "-c:v", "libvpx-vp9", "-an", secondMediaPath])
+    if (withToneFixture) {
+        const toneMediaPath = path.join(dataFolder.name, "output-tone.webm")
+        execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=red:s=320x180:r=24", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "30", "-c:v", "libvpx-vp9", "-c:a", "libopus", "-b:a", "96k", "-shortest", toneMediaPath])
+    }
     // undecodable: correct extension, garbage payload
     execFileSync("dd", ["if=/dev/urandom", `of=${path.join(dataFolder.name, "output-broken.webm")}`, "bs=1024", "count=64"])
 

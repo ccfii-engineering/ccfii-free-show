@@ -8,8 +8,7 @@
     import type { MediaStyle } from "../../../../types/Main"
     import type { Styles } from "../../../../types/Settings"
     import type { OutBackground, Transition } from "../../../../types/Show"
-    import { AudioAnalyser } from "../../../audio/audioAnalyser"
-    import { audioChannelsData, currentWindow, media, outputs, playerVideos, playingVideos, special, videosData, videosTime, volume } from "../../../stores"
+    import { media, outputs, playerVideos, special, videosData, videosTime } from "../../../stores"
     import type { PlaybackSnapshot } from "../../../outputState/playbackState"
     import { sendPlaybackReport, subscribePlaybackState } from "../../../outputState/playbackStore"
     import { destroy, receive, send } from "../../../utils/request"
@@ -151,12 +150,13 @@
         send(OUTPUT, ["MAIN_DATA"], { [outputId]: data })
     }
     function sendVideoTime(time: number) {
-        if (sendingTimeout) return
+        // A paused seek may be the only time update before playback resumes.
+        if (sendingTimeout && !videoData.paused) return
+        if (sendingTimeout) clearTimeout(sendingTimeout)
 
         const wrapped = isVideoTimeReset(time, lastReportedTime)
         lastReportedTime = time
 
-        // Loop wraps bypass the time-update throttle.
         sendPlaybackReport({ outputId, sourceId: playbackSourceId, role: "visual", identity: id, duration: videoData?.duration || 0, progress: time, paused: videoData?.paused ?? true, loop: videoData?.loop ?? false, muted: videoData?.muted ?? true, ...(wrapped ? { event: "wrap" } : {}) })
 
         send(OUTPUT, ["MAIN_TIME"], { [outputId]: time })
@@ -225,76 +225,11 @@
 
         send(OUTPUT, ["MAIN_VIDEO_ENDED"], { id: outputId, loop: videoData.loop, duration })
     }
-
-    // FADE OUT AUDIO
-
-    $: audioChannelVolume = $audioChannelsData[outputId]?.volume ?? 1
-    $: isMuted = !!($audioChannelsData[outputId]?.isMuted || $audioChannelsData.main?.isMuted)
-    // $: if (isMuted !== undefined) setMuted(isMuted)
-    // function setMuted(muted: boolean) {
-    //     if (!video) return
-    //     video.muted = muted
-    // }
-
-    $: if (fadingOut && !videoData.muted) fadeoutVideo()
-    $: if (!fadingOut && !videoData.muted && id) setVolume($volume * (isMuted ? 0 : 1) * audioChannelVolume * (($media[id]?.volume ?? currentStyle?.volume ?? 100) / 100))
-    const speed = 0.01
-    const margin = 0.9 // video should fade to 0 before clearing
-    function fadeoutVideo() {
-        if (mirror || !video || !fadingOut || !duration) return
-
-        let time = duration * speed * margin
-        setTimeout(() => {
-            if (!video) return
-
-            video.volume = Math.max(0, Number((video.volume - speed).toFixed(3)))
-            fadeoutVideo()
-        }, time)
-    }
-    function setVolume(volume: number) {
-        if (!video || !isFinite(volume) || isNaN(volume)) return
-        video.volume = Math.max(0, Math.min(1, volume))
-    }
-
-    // AUDIO
-
-    $: videoExists = !!video
-    $: if ($currentWindow === "output" && videoExists) analyseVideo()
-
-    onDestroy(() => {
-        if ($currentWindow !== "output" || !previousPath) return
-
-        AudioAnalyser.detach(previousPath)
-
-        // playingVideos.set([])
-        playingVideos.update((a) => {
-            let videoIndex = a.findIndex((a) => a.id === previousPath)
-            if (videoIndex > -1) a.splice(videoIndex, 1)
-            return a
-        })
-    })
-
-    // analyse video audio
-    let video: HTMLVideoElement | undefined
-    // previousPath is probably not needed as component is unmounted on new path
-    let previousPath = id
-    function analyseVideo() {
-        if (fadingOut || $playingVideos[0]?.id === id) return
-        if (previousPath && previousPath !== id) {
-            AudioAnalyser.detach(previousPath)
-        }
-        if (!video) return
-
-        playingVideos.set([{ id, video }])
-        AudioAnalyser.attach(id, video)
-        AudioAnalyser.recorderActivate()
-        previousPath = id
-    }
 </script>
 
 <OutputTransition {transition} inTransition={transition.in} outTransition={liveTransition ? liveTransition.out || liveTransition : transition.out} on:outrostart={() => (fadingOut = true)}>
     {#if type === "media"}
-        <Media {outputId} path={id} {data} {animationStyle} bind:video bind:videoData bind:videoTime {mirror} {mediaStyle} on:loaded on:ended={videoEnded} />
+        <Media {outputId} path={id} {data} {animationStyle} bind:videoData bind:videoTime {mirror} {mediaStyle} on:loaded on:ended={videoEnded} />
     {:else if type === "screen"}
         <Window {id} class="media" style="width: 100%;height: 100%;" on:loaded />
     {:else if type === "ndi"}
