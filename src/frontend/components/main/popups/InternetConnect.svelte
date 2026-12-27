@@ -2,7 +2,7 @@
     import qrcode from "qrcode-generator"
     import { onMount } from "svelte"
     import { Main } from "../../../../types/IPC/Main"
-    import type { Clients, InternetCommand, InternetStatus } from "../../../../types/Socket"
+    import { internetDurations, type Clients, type InternetCommand, type InternetDuration, type InternetStatus } from "../../../../types/Socket"
     import { requestMain } from "../../../IPC/main"
     import MaterialButton from "../../inputs/MaterialButton.svelte"
 
@@ -11,20 +11,23 @@
 
     const names = { REMOTE: "RemoteShow", STAGE: "StageShow", CONTROLLER: "ControlShow", OUTPUT_STREAM: "OutputShow" }
     let status: InternetStatus = { state: "off" }
+    let duration: InternetDuration = "until-stopped"
     let copied = ""
     let request = 0
-    let busy = false
+    let pending: InternetCommand["action"] | undefined
     let initial = true
+    $: busy = initial || (pending !== undefined && pending !== "status")
     async function update(action: InternetCommand["action"] = "status") {
-        if (busy && action === "status") return
+        if (pending && action === "status") return
         const serial = ++request
-        busy = true
-        if (action !== "status") copied = ""
-        const next = await requestMain(Main.INTERNET_CONNECT, { app, action }, undefined, 3000)
+        pending = action
+        if (action === "start" || action === "stop") copied = ""
+        const next = await requestMain(Main.INTERNET_CONNECT, { app, action, duration: action === "start" ? duration : undefined }, undefined, 3000)
         if (serial !== request) return
-        busy = false
+        pending = undefined
         status = next || { state: "error" }
-        if (initial && status.state === "live") internet = true
+        if (status.duration !== undefined) duration = status.duration
+        if (initial && (status.state === "live" || status.state === "connecting")) internet = true
         initial = false
     }
 
@@ -33,6 +36,11 @@
         const interval = setInterval(() => update(), 1500)
         return () => clearInterval(interval)
     })
+
+    function durationLabel(value: InternetDuration) {
+        if (value === "until-stopped") return "Until stopped"
+        return value === 1 ? "1 hour" : `${value} hours`
+    }
 
     function qrImage(url: string) {
         const qr = qrcode(0, "M")
@@ -72,14 +80,18 @@
                 Anyone with this link can view the selected output. Video only.
             {/if}
         </p>
-        {#if url && status.expiresAt}
+        {#if url}
             <img src={qr} alt="Scan to open {names[app]} over the internet" />
             <span class="link">{url}</span>
-            <span>Expires {new Date(status.expiresAt).toLocaleString()} · {status.viewers || 0} connected</span>
+            <span role="status">{status.expiresAt ? "Expires " + new Date(status.expiresAt).toLocaleString() : "Until stopped"} · {status.viewers || 0} connected</span>
             <div class="controls">
                 <MaterialButton variant="contained" on:click={copyLink}>Copy link</MaterialButton>
-                <MaterialButton variant="outlined" on:click={() => update("start")}>Replace link</MaterialButton>
+                {#if status.expiresAt && typeof status.duration === "number"}
+                    <MaterialButton variant="outlined" disabled={busy || status.extending} on:click={() => update("extend")}>{status.extending ? "Extending…" : "Extend session by " + durationLabel(status.duration)}</MaterialButton>
+                {/if}
+                <MaterialButton variant="outlined" disabled={busy} on:click={() => update("start")}>Replace link</MaterialButton>
             </div>
+            {#if status.extensionFailed}<span role="alert">Extension unconfirmed. The displayed expiry still applies. Try again.</span>{/if}
             {#if copied}<span role="status">{copied}</span>{/if}
         {:else if sharing}
             <span role="status">Connecting…</span>
@@ -91,7 +103,15 @@
             {:else if status.state === "expired"}
                 <span role="status">The last link expired.</span>
             {/if}
-            <MaterialButton variant="contained" disabled={busy} on:click={() => update("start")}>Share for 4 hours</MaterialButton>
+            <label>
+                Session duration
+                <select bind:value={duration} disabled={busy}>
+                    {#each internetDurations as option}
+                        <option value={option}>{durationLabel(option)}</option>
+                    {/each}
+                </select>
+            </label>
+            <MaterialButton variant="contained" disabled={busy} on:click={() => update("start")}>Start sharing</MaterialButton>
         {/if}
         {#if sharing}
             <MaterialButton variant="outlined" red on:click={() => update("stop")}>Stop sharing and revoke link</MaterialButton>
@@ -104,8 +124,19 @@
     .switch,
     .controls {
         display: flex;
+        flex-wrap: wrap;
         justify-content: center;
         gap: 8px;
+    }
+
+    select {
+        margin-left: 8px;
+        padding: 8px;
+        border: 1px solid var(--primary-lighter);
+        border-radius: 4px;
+        background: var(--primary-darkest);
+        color: inherit;
+        font: inherit;
     }
 
     .switch {

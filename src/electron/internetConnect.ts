@@ -1,10 +1,9 @@
 import { randomUUID } from "node:crypto"
 import WebSocket from "ws"
-import type { Clients, InternetStatus, Message } from "../types/Socket"
+import { internetDurations, type Clients, type InternetDuration, type InternetStatus, type Message } from "../types/Socket"
 import { InternetPeer } from "./internetPolicy"
 
 const origin = "https://freeshow.ccfii.org"
-const maxDuration = 4 * 60 * 60 * 1000
 
 interface Desktop {
     active: () => boolean
@@ -18,6 +17,8 @@ interface Desktop {
 export class InternetConnect {
     private socket?: WebSocket
     private timer?: NodeJS.Timeout
+    private extensionTimer?: NodeJS.Timeout
+    private relayExpires?: number
     private watchdog?: NodeJS.Timeout
     private refreshWindows?: NodeJS.Timeout
     private peers = new Map<number, InternetPeer>()
@@ -27,29 +28,45 @@ export class InternetConnect {
 
     constructor(
         private app: Clients,
-        private desktop: Desktop
+        private desktop: Desktop,
+        private hourMs = 3600000
     ) {}
 
     get current(): InternetStatus {
+        if (this.expired) this.stop("expired")
         return { ...this.status, viewers: this.peers.size }
     }
 
-    start() {
+    private get expired() {
+        return this.status.expiresAt !== undefined && Date.now() >= this.status.expiresAt
+    }
+
+    private scheduleExpiry() {
+        clearTimeout(this.timer)
+        if (this.status.expiresAt === undefined) return
+        const remaining = this.status.expiresAt - Date.now()
+        if (remaining <= 0) return this.stop("expired")
+        this.timer = setTimeout(() => this.scheduleExpiry(), Math.min(remaining, 2147483647))
+    }
+
+    start(duration: InternetDuration = "until-stopped") {
+        if (!internetDurations.includes(duration)) return
         this.stop()
         if (!this.desktop.active()) {
             this.status = { state: "unavailable" }
             return
         }
-        this.status = { state: "connecting" }
-        const socket = new WebSocket(`${origin.replace("https:", "wss:")}/host/${this.app.toLowerCase()}`, { perMessageDeflate: false, maxPayload: 65536, handshakeTimeout: 10000 })
+        this.status = { state: "connecting", duration }
+        const socket = new WebSocket(`${origin.replace("https:", "wss:")}/host/${this.app.toLowerCase()}?duration=${duration}`, { perMessageDeflate: false, maxPayload: 65536, handshakeTimeout: 10000 })
         this.socket = socket
         const fail = () => {
-            if (this.socket === socket) this.stop("error")
+            if (this.socket === socket) this.stop(this.expired ? "expired" : "error")
         }
         this.timer = setTimeout(fail, 12000)
         socket.on("error", fail)
         socket.on("close", fail)
         socket.on("ping", () => {
+            if (socket !== this.socket) return
             clearTimeout(this.watchdog)
             this.watchdog = setTimeout(fail, 35000)
         })
@@ -60,15 +77,23 @@ export class InternetConnect {
                 const packet = JSON.parse(bytes.toString())
                 if (this.status.state === "connecting") {
                     const { invite, expires } = packet
-                    if (typeof invite !== "string" || !/^[a-zA-Z0-9_-]{43}$/.test(invite) || !Number.isSafeInteger(expires) || expires <= Date.now()) return fail()
-                    const expiresAt = Math.min(expires, Date.now() + maxDuration)
-                    this.status = { state: "live", url: `${origin}/${this.app.toLowerCase()}/#${invite}`, expiresAt }
-                    clearTimeout(this.timer)
-                    this.timer = setTimeout(() => this.stop("expired"), expiresAt - Date.now())
+                    if (packet.duration !== String(duration) || typeof invite !== "string" || !/^[a-zA-Z0-9_-]{43}$/.test(invite)) return fail()
+                    const now = Date.now()
+                    if (duration === "until-stopped" ? expires !== null : !Number.isSafeInteger(expires) || expires <= now) return fail()
+                    this.relayExpires = expires ?? undefined
+                    // Keep a local upper bound even if the relay's clock is ahead of ours.
+                    const expiresAt = duration === "until-stopped" ? undefined : Math.min(expires, now + duration * this.hourMs)
+                    this.status = { state: "live", url: `${origin}/${this.app.toLowerCase()}/#${invite}`, duration, expiresAt }
+                    this.scheduleExpiry()
+                    clearTimeout(this.watchdog)
                     this.watchdog = setTimeout(fail, 35000)
                     return
                 }
-                if (Date.now() >= this.status.expiresAt!) return this.stop("expired")
+                if (this.expired) return this.stop("expired")
+                if (!Array.isArray(packet)) {
+                    if (packet?.extended !== undefined) this.confirmExtension(packet.extended, packet.expires)
+                    return
+                }
                 const [peerNumber, action, message] = packet
                 if (!Number.isSafeInteger(peerNumber) || peerNumber < 1) return fail()
                 if (action === "join") this.join(peerNumber)
@@ -80,11 +105,38 @@ export class InternetConnect {
         })
     }
 
+    extend() {
+        const socket = this.socket
+        if (!socket || socket.readyState !== WebSocket.OPEN || !this.desktop.active() || this.relayExpires === undefined || this.status.extending) return
+        if (this.expired) return this.stop("expired")
+        this.status.extending = true
+        this.status.extensionFailed = false
+        this.extensionTimer = setTimeout(() => {
+            this.status.extending = false
+            this.status.extensionFailed = true
+        }, 10000)
+        this.sendPacket({ extend: this.relayExpires })
+    }
+
+    private confirmExtension(previous: number, expires: number) {
+        const { duration, expiresAt, extending } = this.status
+        if (!extending || typeof duration !== "number" || expiresAt === undefined || previous !== this.relayExpires) return
+        const interval = duration * this.hourMs
+        if (!Number.isSafeInteger(expires) || expires !== previous + interval) return
+        clearTimeout(this.extensionTimer)
+        this.relayExpires = expires
+        this.status.extending = false
+        this.status.expiresAt = expiresAt + interval
+        this.scheduleExpiry()
+    }
+
     stop(state: InternetStatus["state"] = "off") {
         const socket = this.socket
         this.socket = undefined
+        this.relayExpires = undefined
         this.status = { state }
         clearTimeout(this.timer)
+        clearTimeout(this.extensionTimer)
         clearTimeout(this.watchdog)
         clearInterval(this.refreshWindows)
         this.refreshWindows = undefined
@@ -139,11 +191,16 @@ export class InternetConnect {
     }
 
     private send(peerNumber: number, message: unknown) {
+        this.sendPacket([peerNumber, message])
+    }
+
+    private sendPacket(data: unknown) {
         const socket = this.socket
         if (!socket || socket.readyState !== WebSocket.OPEN || !this.desktop.active()) return
+        if (this.expired) return this.stop("expired")
         if (socket.bufferedAmount > 2 * 1024 * 1024) return this.stop("error")
         try {
-            const packet = JSON.stringify([peerNumber, message])
+            const packet = JSON.stringify(data)
             if (Buffer.byteLength(packet) <= 12 * 1024 * 1024) socket.send(packet)
         } catch {
             this.stop("error")
@@ -151,7 +208,7 @@ export class InternetConnect {
     }
 
     publish(message: Message) {
-        if (!message || this.status.state !== "live" || Date.now() >= this.status.expiresAt!) return
+        if (!message || this.status.state !== "live" || this.expired) return
         for (const [peerNumber, peer] of this.peers) {
             const reply = peer.reply(message)
             if (reply) this.send(peerNumber, reply)

@@ -4,7 +4,11 @@
 
 Open **Settings → Connection** and enable the browser apps you plan to use. Select an app and use **Local network** for its usual LAN address and QR code. This works without the relay. The separate Remote Clicker and automation API retain their own switches.
 
-For someone away from the venue, select **Internet → Share for 4 hours**. Scan the new QR code or use **Copy link**. The recipient opens the complete link in a browser. The presentation PC only needs outbound HTTPS/WebSocket access to `freeshow.ccfii.org`. No router port forwarding, account, desktop key, or local tunnel is required. LAN clients can stay connected at the same time.
+For someone away from the venue, select **Internet**, choose a **Session duration** and select **Start sharing**. Internet sharing starts only when you request it. **Until stopped** is the default for all four apps. It has no time limit while the presentation computer stays connected. For automatic expiry, choose **1, 4, 8, 12 or 24 hours**.
+
+Scan the new QR code or use **Copy link**. The recipient opens the complete link in a browser. The presentation PC only needs outbound HTTPS/WebSocket access to `freeshow.ccfii.org`. No router port forwarding, account, desktop key, or local tunnel is required. LAN clients can stay connected at the same time.
+
+For a timed link, select **Extend session** on the presentation computer before it expires. Each extension adds the original duration to the current expiry. For example, a four-hour session ending at 2 pm will end at 6 pm after one extension. The link, QR code and connected viewers stay the same. Wait for the displayed expiry to update. If confirmation fails, the old expiry still applies and you can retry. After expiry, start sharing again and send the new link.
 
 **Treat the link like a password.** Share it directly with trusted people. Anyone with a copy can reuse it until it expires or you revoke it. Each link belongs to one app on one PC. Multiple PCs can share at once. Remote and Stage passwords still apply. Send those separately and use unique passwords for each venue. Only enter a password on a link you received from the operator you trust. The relay does not verify the operator's identity.
 
@@ -17,13 +21,13 @@ For someone away from the venue, select **Internet → Share for 4 hours**. Scan
 
 On an Internet Stage link, notes, lyrics and chords display as plain text. Markup and unresolved placeholders such as `{time_}` appear literally. Stage keeps line breaks, chord transposition, built-in icons, raster thumbnails and supported layout styles. It skips custom SVG, unsupported styles and media effects. LAN Stage keeps its usual rich formatting and dynamic values.
 
-Closing the dialog keeps sharing active. Reopen the app and select **Stop sharing and revoke link** to disconnect internet viewers while leaving LAN access available. **Replace link** invalidates the old one immediately. Restarting the servers, including toggling an app in Connection settings, invalidates all links. Editing a Remote password or Stage layout invalidates the respective share. Output list changes also end Stage sharing. A desktop or relay restart or loss of the host connection requires a fresh link.
+Closing the dialog keeps sharing active. Reopen the app and select **Stop sharing and revoke link** to disconnect internet viewers while leaving LAN access available. **Replace link** invalidates the old one immediately and starts a new session with the same duration. Restarting the servers, including toggling an app in Connection settings, invalidates all links. Editing a Remote password or Stage layout invalidates the respective share. Output list changes also end Stage sharing. Quitting FreeShow, restarting the relay or losing the host connection ends sharing even for **Until stopped**.
 
 A browser removes the fragment from its address bar on load. Reopen the original invitation after a refresh. A short interruption on the viewer side retries the same invitation without queuing live commands. Saved browser logins from other invitations are ignored. Revocation cannot erase content a recipient already received.
 
 ## Relay service
 
-Build on a machine with this repository's Node dependencies installed. Use a matching desktop build and relay client bundles.
+Build on a machine with this repository's Node dependencies installed. Upgrade the relay before using the 1.16.7 desktop. Hosts through 1.16.6 still get four hours on the original `/host/<app>` route. New hosts specify `?duration=until-stopped` or one of the five hour counts. An older relay rejects the new route. Viewer links and the join protocol are unchanged.
 
 ```sh
 npm run build:servers:prod

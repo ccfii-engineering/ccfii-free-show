@@ -49,7 +49,11 @@ function assets(directory) {
     return routes
 }
 
-export function createRelay({ origin = "https://freeshow.ccfii.org", directory = root, ttl = 4 * 3600000 } = {}) {
+function expired(room) {
+    return room.expires !== null && Date.now() >= room.expires
+}
+
+export function createRelay({ origin = "https://freeshow.ccfii.org", directory = root, hourMs = 3600000 } = {}) {
     const routes = assets(directory)
     const rooms = new Map()
     const attempts = new Map()
@@ -83,13 +87,23 @@ export function createRelay({ origin = "https://freeshow.ccfii.org", directory =
     server.headersTimeout = 10000
     server.requestTimeout = 15000
 
-    function register(host, app, ip) {
+    function register(host, app, ip, duration) {
         const invite = randomBytes(32).toString("base64url")
-        const expires = Date.now() + ttl
+        // Desktops through 1.16.6 use the bare host path and expect a four-hour deadline.
+        const interval = duration === "until-stopped" ? null : Number(duration ?? 4) * hourMs
         const peers = new Map()
-        const room = { app, host, peers, ip, expires, serial: 0 }
+        const room = { app, host, peers, ip, expires: interval === null ? null : Date.now() + interval, serial: 0 }
         rooms.set(invite, room)
-        const timeout = setTimeout(() => host.terminate(), ttl)
+        let timeout
+        function scheduleExpiry() {
+            clearTimeout(timeout)
+            if (room.expires === null) return
+            const remaining = room.expires - Date.now()
+            if (remaining <= 0) return host.terminate()
+            // Multiple extensions can exceed Node's signed 32-bit timeout limit.
+            timeout = setTimeout(scheduleExpiry, Math.min(remaining, 2147483647))
+        }
+        scheduleExpiry()
         const allowed = budget(800, 24 * 1024 * 1024)
         host.on("close", () => {
             clearTimeout(timeout)
@@ -97,12 +111,24 @@ export function createRelay({ origin = "https://freeshow.ccfii.org", directory =
             for (const viewer of peers.values()) viewer.close(4001, "Sharing ended")
         })
         host.on("message", (bytes, binary) => {
-            if (binary || !allowed(bytes.length) || Date.now() >= expires) {
+            if (binary || !allowed(bytes.length) || expired(room)) {
                 denied++
                 return host.terminate()
             }
             try {
-                const [id, message] = JSON.parse(bytes.toString())
+                const packet = JSON.parse(bytes.toString())
+                if (expired(room)) return host.terminate()
+                if (!Array.isArray(packet)) {
+                    // Only the room's host can extend. Retrying an unconfirmed deadline is idempotent.
+                    if (!duration || interval === null || !Number.isSafeInteger(packet?.extend)) return
+                    if (packet.extend === room.expires && Number.isSafeInteger(room.expires + interval)) {
+                        room.expires += interval
+                        scheduleExpiry()
+                    }
+                    if (packet.extend + interval === room.expires) send(host, { extended: packet.extend, expires: room.expires })
+                    return
+                }
+                const [id, message] = packet
                 const viewer = peers.get(id)
                 if (!viewer) return
                 if (message === null) viewer.close(4001, "Disconnected")
@@ -111,7 +137,7 @@ export function createRelay({ origin = "https://freeshow.ccfii.org", directory =
                 host.terminate()
             }
         })
-        send(host, { invite, expires })
+        send(host, { invite, expires: room.expires, duration })
     }
 
     function joinRoom(viewer, app) {
@@ -120,7 +146,7 @@ export function createRelay({ origin = "https://freeshow.ccfii.org", directory =
         viewer.once("message", (bytes, binary) => {
             clearTimeout(timeout)
             const room = !binary && bytes.length === 43 && rooms.get(bytes.toString())
-            if (!room || room.app !== app || room.peers.size >= 10 || room.host.readyState !== WebSocket.OPEN || Date.now() >= room.expires) {
+            if (!room || room.app !== app || room.peers.size >= 10 || room.host.readyState !== WebSocket.OPEN || expired(room)) {
                 denied++
                 return viewer.close(4001, "Invitation unavailable")
             }
@@ -132,12 +158,14 @@ export function createRelay({ origin = "https://freeshow.ccfii.org", directory =
                 send(room.host, [id, "leave"])
             })
             viewer.on("message", (data, isBinary) => {
-                if (isBinary || !allowed(data.length) || Date.now() >= room.expires) {
+                if (isBinary || !allowed(data.length) || expired(room)) {
                     denied++
                     return viewer.terminate()
                 }
                 try {
-                    send(room.host, [id, "message", JSON.parse(data.toString())])
+                    const packet = JSON.parse(data.toString())
+                    if (expired(room)) return viewer.terminate()
+                    send(room.host, [id, "message", packet])
                 } catch {
                     viewer.terminate()
                 }
@@ -147,10 +175,10 @@ export function createRelay({ origin = "https://freeshow.ccfii.org", directory =
     }
 
     server.on("upgrade", (req, socket, head) => {
-        const [, role, app] = (req.url || "").split("/")
+        const [, role, app, duration] = /^\/(host|join)\/([a-z_]+)(?:\?duration=(until-stopped|1|4|8|12|24))?$/.exec(req.url || "") || []
         const host = role === "host"
         const ip = req.headers["cf-connecting-ip"] || socket.remoteAddress
-        const valid = req.headers.host === hostname && apps.includes(app) && req.url === `/${role}/${app}` && (host ? req.headers.origin === undefined : role === "join" && req.headers.origin === origin)
+        const valid = req.headers.host === hostname && apps.includes(app) && (host ? req.headers.origin === undefined : !duration && req.headers.origin === origin)
         const full = sockets.size >= 128 || (host && (rooms.size >= 32 || [...rooms.values()].filter((room) => room.ip === ip).length >= 8))
         if (!valid || full || !allowed(req, "upgrade")) {
             denied++
@@ -163,7 +191,7 @@ export function createRelay({ origin = "https://freeshow.ccfii.org", directory =
             ws.on("close", () => sockets.delete(ws))
             ws.on("pong", () => (ws.alive = true))
             ws.alive = true
-            if (host) register(ws, app, ip)
+            if (host) register(ws, app, ip, duration)
             else joinRoom(ws, app)
         })
     })

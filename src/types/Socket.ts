@@ -26,14 +26,21 @@ export interface ServerData {
     sendAudio?: boolean
 }
 
+export const internetDurations = ["until-stopped", 1, 4, 8, 12, 24] as const
+export type InternetDuration = (typeof internetDurations)[number]
+
 export interface InternetCommand {
     app: Clients
-    action: "start" | "stop" | "status"
+    action: "start" | "extend" | "stop" | "status"
+    duration?: InternetDuration
 }
 
 export interface InternetStatus {
     state: "off" | "unavailable" | "connecting" | "live" | "error" | "expired"
     url?: string
+    duration?: InternetDuration
     expiresAt?: number
+    extending?: boolean
+    extensionFailed?: boolean
     viewers?: number
 }

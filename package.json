@@ -1,6 +1,6 @@
 {
     "name": "freeshow",
-    "version": "1.16.6",
+    "version": "1.16.7",
     "private": true,
     "main": "build/electron/index.js",
     "description": "FreeShow - CCFII Edition: Show song lyrics and more for free!",

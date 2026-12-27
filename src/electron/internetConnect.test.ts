@@ -7,11 +7,12 @@ import { io } from "socket.io-client"
 import { WebSocket } from "ws"
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import { createRelay } from "../../scripts/connect-relay.mjs"
-import type { Clients, Message } from "../types/Socket"
+import type { Clients, InternetDuration, Message } from "../types/Socket"
 
 const mocks = vi.hoisted(() => ({
     relay: "",
     calls: [] as string[],
+    hosts: [] as WebSocket[],
     toApp: vi.fn(),
     ipc: new Map<string, (event: unknown, msg: Message) => void>(),
     getOutput: vi.fn()
@@ -23,6 +24,7 @@ vi.mock("ws", async (importOriginal) => {
         constructor(url: string, options: any) {
             mocks.calls.push(url)
             super(url.replace("wss://freeshow.ccfii.org", mocks.relay), { ...options, headers: { Host: "freeshow.ccfii.org" } })
+            mocks.hosts.push(this)
         }
     }
     return { ...original, default: LocalHost }
@@ -50,8 +52,8 @@ async function listen(server: ReturnType<typeof createServer>) {
     return (server.address() as { port: number }).port
 }
 
-async function start(app: Clients) {
-    expect(internetConnect({ app, action: "start" }).state).toBe("connecting")
+async function start(app: Clients, duration?: InternetDuration) {
+    expect(internetConnect({ app, action: "start", duration }).state).toBe("connecting")
     await vi.waitFor(() => expect(internetConnect({ app, action: "status" }).state).toBe("live"))
     return internetConnect({ app, action: "status" }).url!
 }
@@ -106,6 +108,7 @@ afterEach(async () => {
     sockets.splice(0).forEach((socket) => socket.terminate())
     await closeServers()
     mocks.calls.length = 0
+    mocks.hosts.length = 0
     mocks.toApp.mockClear()
 })
 afterAll(() => {
@@ -114,6 +117,184 @@ afterAll(() => {
 })
 
 describe("off-LAN Connect", () => {
+    it("defaults all four apps to LAN, then shares until stopped and revokes every invite on shutdown", async () => {
+        await startServers(config())
+        for (const app of apps) expect(internetConnect({ app, action: "status" }).state).toBe("off")
+        expect(mocks.calls).toHaveLength(0)
+        const urls = await Promise.all(apps.map((app) => start(app)))
+        const viewers = await Promise.all(urls.map(client))
+        const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 25 * 3600000)
+        try {
+            for (const [index, app] of apps.entries()) {
+                expect(mocks.calls).toContain(`wss://freeshow.ccfii.org/host/${app.toLowerCase()}?duration=until-stopped`)
+                const status = internetConnect({ app, action: "extend" })
+                expect(status).toMatchObject({ state: "live", duration: "until-stopped", url: urls[index], viewers: 1 })
+                expect(status.expiresAt).toBeUndefined()
+                expect(status.extending).toBeFalsy()
+            }
+            viewers[0].send("PASSWORD")
+            await vi.waitFor(() => expect(last("REMOTE", "PASSWORD")).toBeDefined())
+        } finally {
+            clock.mockRestore()
+        }
+        await closeServers()
+        await vi.waitFor(() => expect(viewers.every(({ ws }) => ws.readyState === WebSocket.CLOSED)).toBe(true))
+        for (const url of urls) expect((await client(url)).ws.readyState).toBe(WebSocket.CLOSED)
+    })
+
+    it("keeps the legacy four-hour route and rejects unknown, duplicate, browser-host and viewer durations", async () => {
+        const headers = { Host: "freeshow.ccfii.org" }
+        const before = Date.now()
+        const legacy = new WebSocket(mocks.relay + "/host/remote", { headers })
+        sockets.push(legacy)
+        const [registration] = await once(legacy, "message")
+        const { expires } = JSON.parse(registration.toString())
+        expect(expires).toBeGreaterThanOrEqual(before + 4 * 3600000)
+        expect(expires).toBeLessThanOrEqual(Date.now() + 4 * 3600000)
+        for (const path of ["/host/remote?duration=0", "/host/remote?duration=2", "/host/remote?duration=1&duration=24", "/join/remote?duration=4", "/host/stage?duration=until-stopped"]) {
+            const browser = path.startsWith("/join") || path.includes("stage")
+            const denied = new WebSocket(mocks.relay + path, { headers, origin: browser ? origin : undefined })
+            await once(denied, "error")
+        }
+    })
+
+    it("fails closed if the relay did not confirm the requested duration", async () => {
+        await startServers(config())
+        const app = "STAGE"
+        const invite = "x".repeat(43)
+        for (const registration of [
+            { invite, expires: Date.now() + 4 * 3600000 },
+            { invite, duration: "until-stopped", expires: 1 },
+            { invite, duration: "4", expires: null }
+        ]) {
+            const duration = registration.duration === "4" ? 4 : "until-stopped"
+            internetConnect({ app, action: "start", duration })
+            mocks.hosts.at(-1)!.emit("message", Buffer.from(JSON.stringify(registration)))
+            expect(internetConnect({ app, action: "status" })).toEqual({ state: "error", viewers: 0 })
+        }
+    })
+
+    it("adds the selected interval only after confirmation for each timed duration, including beyond a single Node timer", async () => {
+        await startServers(config())
+        const app = "STAGE"
+        const status = () => internetConnect({ app, action: "status" })
+        for (const duration of [1, 4, 8, 12, 24] as const) {
+            const before = Date.now()
+            const url = await start(app, duration)
+            const interval = duration * 3600000
+            let deadline = status().expiresAt!
+            expect(deadline).toBeGreaterThanOrEqual(before + interval)
+            expect(deadline).toBeLessThanOrEqual(Date.now() + interval)
+            expect(internetConnect({ app, action: "start", duration: 2 as InternetDuration }).url).toBe(url)
+            for (let n = 0; n < (duration === 24 ? 25 : 1); n++) {
+                const pending = internetConnect({ app, action: "extend" })
+                expect(pending).toMatchObject({ url, duration, expiresAt: deadline, extending: true })
+                internetConnect({ app, action: "extend" })
+                deadline += interval
+                await vi.waitFor(() => expect(status()).toMatchObject({ url, duration, expiresAt: deadline, extending: false }), { interval: 5 })
+            }
+        }
+        const finalUrl = status().url!
+        expect((await client(finalUrl)).ws.readyState).toBe(WebSocket.OPEN)
+        mocks.hosts.at(-1)!.terminate()
+        await vi.waitFor(() => expect(status()).toMatchObject({ state: "error", viewers: 0 }))
+        expect((await client(finalUrl)).ws.readyState).toBe(WebSocket.CLOSED)
+    })
+
+    it("leaves the original expiry in place on lost confirmation and ignores stale or unsolicited confirmations", async () => {
+        await startServers(config())
+        const app = "STAGE"
+        const status = () => internetConnect({ app, action: "status" })
+        const url = await start(app, 1)
+        const viewer = await client(url)
+        const previous = status().expiresAt!
+        const socket = mocks.hosts.at(-1)!
+        const listener = socket.listeners("message")[0] as (bytes: Buffer) => void
+        socket.off("message", listener)
+        const confirmation = once(socket, "message")
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+        let ack: Buffer
+        try {
+            internetConnect({ app, action: "extend" })
+            ;[ack] = await confirmation
+            socket.on("message", listener)
+            socket.emit("message", Buffer.from(JSON.stringify({ extended: previous, expires: previous + 24 * 3600000 })))
+            expect(status()).toMatchObject({ expiresAt: previous, extending: true })
+            vi.advanceTimersByTime(10000)
+            socket.emit("message", ack)
+            expect(status()).toMatchObject({ expiresAt: previous, extending: false, extensionFailed: true })
+        } finally {
+            vi.useRealTimers()
+        }
+        internetConnect({ app, action: "extend" })
+        await vi.waitFor(() => expect(status()).toMatchObject({ url, expiresAt: previous + 3600000, extending: false, extensionFailed: false }))
+        socket.emit("message", ack)
+        expect(status().expiresAt).toBe(previous + 3600000)
+        const replacement = await start(app, 1)
+        const next = status()
+        socket.emit("message", ack)
+        expect(status()).toEqual(next)
+        expect(replacement).not.toBe(url)
+        await vi.waitFor(() => expect(viewer.ws.readyState).toBe(WebSocket.CLOSED))
+        expect((await client(url)).ws.readyState).toBe(WebSocket.CLOSED)
+    })
+
+    it("rejects expired desktop traffic and a pending extension even if the expiry timer has not fired", async () => {
+        await startServers(config())
+        const app = "REMOTE"
+        const url = await start(app, 1)
+        const viewer = await client(url)
+        const socket = mocks.hosts.at(-1)!
+        const deadline = internetConnect({ app, action: "status" }).expiresAt!
+        const sent = vi.spyOn(socket, "send").mockImplementation(() => {})
+        internetConnect({ app, action: "extend" })
+        expect(sent).toHaveBeenCalledOnce()
+        const clock = vi.spyOn(Date, "now").mockReturnValue(deadline)
+        try {
+            publish(app, "PASSWORD", { password: true }, last(app, "CONNECTION")!.id)
+            expect(sent).toHaveBeenCalledOnce()
+            socket.emit("message", Buffer.from(JSON.stringify({ extended: deadline, expires: deadline + 3600000 })))
+            socket.emit("message", Buffer.from(JSON.stringify([1, "message", { channel: "PASSWORD" }])))
+            expect(last(app, "PASSWORD")).toBeUndefined()
+            expect(internetConnect({ app, action: "extend" })).toMatchObject({ state: "expired", viewers: 0 })
+        } finally {
+            clock.mockRestore()
+            sent.mockRestore()
+        }
+        await vi.waitFor(() => expect(viewer.ws.readyState).toBe(WebSocket.CLOSED))
+        expect((await client(url)).ws.readyState).toBe(WebSocket.CLOSED)
+    })
+
+    it.each(["host", "viewer", "extend"])("blocks %s traffic at the relay deadline even when its timer runs late", async (direction) => {
+        const headers = { Host: "freeshow.ccfii.org" }
+        const host = new WebSocket(mocks.relay + "/host/stage?duration=1", { headers })
+        sockets.push(host)
+        const [registration] = await once(host, "message")
+        const { invite, expires } = JSON.parse(registration.toString())
+        const viewer = new WebSocket(mocks.relay + "/join/stage", { headers, origin })
+        sockets.push(viewer)
+        await once(viewer, "open")
+        const joined = once(host, "message")
+        viewer.send(invite)
+        const [id] = JSON.parse((await joined)[0].toString())
+        const traffic: unknown[] = []
+        viewer.on("message", (packet) => traffic.push(packet))
+        host.on("message", (packet) => {
+            if (JSON.parse(packet.toString())[1] !== "leave") traffic.push(packet)
+        })
+        const clock = vi.spyOn(Date, "now").mockReturnValue(expires)
+        try {
+            expect((await client(`${origin}/stage/#${invite}`)).ws.readyState).toBe(WebSocket.CLOSED)
+            const closed = once(viewer, "close")
+            if (direction === "viewer") viewer.send(JSON.stringify({ channel: "LAYOUTS" }))
+            else host.send(JSON.stringify(direction === "host" ? [id, "late"] : { extend: expires }))
+            await closed
+            expect(traffic).toEqual([])
+        } finally {
+            clock.mockRestore()
+        }
+    })
+
     it("keeps LAN-only startup local, scopes Remote before sign-in and leaves the LAN working after stop", async () => {
         await startServers(config())
         const lan = io("http://127.0.0.1:" + ports.remote, { transports: ["websocket"], reconnection: false })
@@ -374,28 +555,50 @@ describe("off-LAN Connect", () => {
         }
     })
 
-    it("separates PCs, stops active viewers at expiry, denies unauthorised origins and exposes no generic HTTP endpoint", async () => {
-        const short = createRelay({ directory, ttl: 1200 })
+    it("keeps both directions live across the old deadline, isolates PCs and expires the extended room", async () => {
+        const hourMs = 1200
+        const short = createRelay({ directory, hourMs })
         const original = mocks.relay
         mocks.relay = "ws://127.0.0.1:" + (await listen(short.server))
         const desktop = () => ({ active: () => true, join: vi.fn(() => true), leave: vi.fn(), receive: vi.fn() })
         const a = desktop()
         const b = desktop()
-        const hosts = [new InternetConnect("CONTROLLER", a), new InternetConnect("CONTROLLER", b)]
+        const hosts = [new InternetConnect("CONTROLLER", a, hourMs), new InternetConnect("CONTROLLER", b, hourMs)]
         try {
             const denied = new WebSocket(mocks.relay + "/join/controller", { headers: { Host: "freeshow.ccfii.org" }, origin: "https://unrelated.invalid" })
             await once(denied, "error")
             const base = mocks.relay.replace("ws:", "http:")
             for (const path of ["/socket.io/?transport=polling", "/api", "/controller/../servers.js", "/cam/", "/remote/client.js.map"]) expect((await fetch(base + path)).status).toBe(404)
-            hosts.forEach((host) => host.start())
+            hosts.forEach((host) => host.start(1))
             await vi.waitFor(() => expect(hosts.every((host) => host.current.url)).toBe(true))
             const expiring = hosts[0].current.url!
+            const originalDeadline = hosts[0].current.expiresAt!
             const viewer = await client(expiring)
-            viewer.send("ACTION", { id: "next" })
+            const other = await client(hosts[1].current.url!)
+            other.ws.send(JSON.stringify({ extend: hosts[1].current.expiresAt }))
+            other.send("INTERNET_CONNECT", { action: "extend" })
+            viewer.send("PRESENTER_SUBSCRIBE")
             await vi.waitFor(() => expect(a.receive).toHaveBeenCalledOnce())
+            const id = a.receive.mock.calls[0][0].id
+            hosts[0].extend()
+            await vi.waitFor(() => expect(hosts[0].current.expiresAt).toBe(originalDeadline + hourMs))
+            await vi.waitFor(() => expect(other.ws.readyState).toBe(WebSocket.CLOSED), { timeout: 2000 })
             expect(b.receive).not.toHaveBeenCalled()
+            expect(b.leave).toHaveBeenCalledOnce()
+            expect(Date.now()).toBeGreaterThanOrEqual(originalDeadline)
+            expect(hosts[0].current).toMatchObject({ url: expiring, state: "live", viewers: 1 })
+            expect(a.join).toHaveBeenCalledOnce()
+            expect(a.leave).not.toHaveBeenCalled()
+            viewer.send("ACTION", { id: "next" })
+            hosts[0].publish({ channel: "PRESENTER_STATE", id, data: { outputId: "screen" } })
+            await vi.waitFor(() => expect(a.receive).toHaveBeenLastCalledWith(expect.objectContaining({ id, channel: "ACTION" })))
+            await vi.waitFor(() => expect(viewer.messages.at(-1)?.channel).toBe("PRESENTER_STATE"))
+            const later = await client(expiring)
+            expect(later.ws.readyState).toBe(WebSocket.OPEN)
             await vi.waitFor(() => expect(viewer.ws.readyState).toBe(WebSocket.CLOSED), { timeout: 2500 })
-            expect(a.leave).toHaveBeenCalledOnce()
+            await vi.waitFor(() => expect(later.ws.readyState).toBe(WebSocket.CLOSED))
+            expect(a.leave).toHaveBeenCalledTimes(2)
+            expect(hosts[0].current).toMatchObject({ state: "expired", viewers: 0 })
             expect((await client(expiring)).ws.readyState).toBe(WebSocket.CLOSED)
         } finally {
             hosts.forEach((host) => host.stop())

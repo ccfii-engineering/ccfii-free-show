@@ -126,10 +126,11 @@ function createServerInstance(id: ServerName) {
     })
 }
 
-export function internetConnect({ app, action }: InternetCommand): InternetStatus {
+export function internetConnect({ app, action, duration }: InternetCommand): InternetStatus {
     const share = servers[app]?.internet
     if (!share) return { state: "unavailable" }
-    if (action === "start") share.start()
+    if (action === "start") share.start(duration)
+    if (action === "extend") share.extend()
     if (action === "stop") share.stop()
     return share.current
 }
