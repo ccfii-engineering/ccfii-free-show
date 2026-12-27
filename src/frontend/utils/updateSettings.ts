@@ -412,7 +412,7 @@ const updateList: { [key in SaveListSettings | SaveListSyncedSettings]: any } = 
             setTimeout(() => projectView.set(true))
             showRecentlyUsedProjects.set(false)
         }
-        if (v.remoteController) {
+        if (v.remoteController && v.remoteControllerId) {
             startRemoteController(v.remoteControllerId)
         }
 

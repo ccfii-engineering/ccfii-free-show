@@ -4,10 +4,15 @@
     import Button from "../../common/components/Button.svelte"
     import Icon from "../../common/components/Icon.svelte"
     import autosize, { MAX_FONT_SIZE } from "../../common/util/autosize"
+    import { customIcons } from "../../common/util/customIcons"
+    import { internet } from "../../common/util/internet"
+    import { previewColor } from "../../common/util/previewStyle"
     import { createVirtualBreaks } from "../../common/util/show"
     import { getStyles, scaleStylePx } from "../../common/util/style"
     import { getDynamicValue, replaceDynamicValues } from "../helpers/show"
     import Clock from "../items/Clock.svelte"
+    import { chordOffset, chordTokens, type ChordToken } from "../util/chordTokens"
+    import { stageBox, stageClock, stageNumber, stageStyle, stageText } from "../util/stagePresentation"
     import { send } from "../util/socket"
     import { dictionary, updateTransposed, variables } from "../util/stores"
     import { _getDynamicValue } from "../util/itemHelpers"
@@ -32,21 +37,14 @@
     let resolution = { width: window.innerWidth, height: window.innerHeight }
     // uniform scale for px values (the "Keep Style" canvas is scaled as one picture, so it stays 1 there)
     const scale = originalStyle ? 1 : Math.min(resolution.width / 1920, resolution.height / 1080) || 1
-    let itemStyle = scaleStylePx(item.style, scale, ["top", "left", "width", "height"])
-    let itemStyles: any = getStyles(item.style, true)
-    // custom dynamic size
-    let newSizes = `;
-    top: ${(itemStyles.top / 1080) * resolution.height}px;
-    left: ${(itemStyles.left / 1920) * resolution.width}px;
-    width: ${(itemStyles.width / 1920) * resolution.width}px;
-    height: ${(itemStyles.height / 1080) * resolution.height}px;
-  `
+    const { boxStyle, values: itemStyles, bounds: newSizes } = stageBox(item.style, resolution)
+    let itemStyle = scaleStylePx(boxStyle, scale, ["top", "left", "width", "height"])
     // keep the item's original bounds when rendering inside a slide-resolution canvas ("Keep Style")
     if (autoStage && !originalStyle) itemStyle = itemStyle + newSizes
 
-    $: lineGap = item?.specialStyle?.lineGap
-    $: lineRadius = item?.specialStyle?.lineRadius || 0
-    $: lineBg = item?.specialStyle?.lineBg
+    $: lineGap = stageNumber(item?.specialStyle?.lineGap)
+    $: lineRadius = stageNumber(item?.specialStyle?.lineRadius || 0)
+    $: lineBg = previewColor(item?.specialStyle?.lineBg)
     $: lineStyleBox = lineGap ? `gap: ${lineGap * scale}px;` : ""
     $: lineStyle = (lineRadius ? `border-radius: ${lineRadius * scale}px;` : "") + (lineBg ? `background: ${lineBg};` : "")
 
@@ -74,7 +72,7 @@
         let maxFontSize
 
         if (stageItem?.type !== "text") type = stageItem?.textFit || "growToFit"
-        let itemFontSize = Number(getStyles(stageItem?.style, true)?.["font-size"] || "") || 100
+        let itemFontSize = Number(getStyles(stageStyle(stageItem?.style), true)?.["font-size"] || "") || 100
         defaultFontSize = itemFontSize * scale
         maxFontSize = MAX_FONT_SIZE * scale
         if (type === "growToFit" && itemFontSize !== 100) maxFontSize = itemFontSize * scale
@@ -94,55 +92,19 @@
     // CHORDS
 
     // WIP auto size here does not set correct size in stage output
-    let chordLines: string[] = []
+    let chordLines: ChordToken[][] = []
     $: if (chords && item.lines) createChordLines()
     function createChordLines() {
         chordLines = []
-        if (!Array.isArray(item?.lines)) return
-
+        if (!Array.isArray(item.lines)) return
         item.lines.forEach((line, i) => {
-            if (!line.chords?.length || !line.text) return
-
-            let chords = JSON.parse(JSON.stringify(line.chords || []))
-            let negativeChords = chords.filter((chord: any) => chord.pos < 0)
-            chords = chords.filter((chord: any) => chord.pos >= 0)
-
-            let html = ""
-
-            //add negative chords at the beginning of the line
-            negativeChords
-                .sort((a: any, b: any) => b.pos - a.pos)
-                .forEach((chord: any, i: number) => {
-                    html += `<span class="chord" style="transform: translateX(calc(-100% - ${60 * (i + 1) * scale}px));">${chord.key}</span>`
-                })
-
-            let index = 0
-            line.text.forEach((text) => {
-                let value = text.value.trim().replaceAll("\n", "") || "."
-
-                let letters = value.split("")
-                letters.forEach((letter) => {
-                    let chordIndex = chords.findIndex((a: any) => a.pos === index)
-                    if (chordIndex >= 0) {
-                        html += `<span class="chord">${chords[chordIndex].key}</span>`
-                        chords.splice(chordIndex, 1)
-                    }
-
-                    html += `<span class="invisible">${letter}</span>`
-
-                    index++
-                })
-            })
-
-            chords
-                .sort((a: any, b: any) => a.pos - b.pos)
-                .forEach((chord: any, i: number) => {
-                    html += `<span class="chord" style="transform: translateX(${60 * (i + 1) * scale}px);">${chord.key}</span>`
-                })
-
-            if (!html) return
-            chordLines[i] = html
+            const tokens = chordTokens(line)
+            if (tokens.length) chordLines[i] = tokens
         })
+    }
+
+    function lanChordHtml(tokens: ChordToken[]) {
+        return tokens.map(({ kind, value, offset }) => `<span class="${kind}"${offset ? ` style="${chordOffset(offset, scale)}"` : ""}>${value}</span>`).join("")
     }
 
     let thisElem: HTMLElement | undefined
@@ -178,7 +140,7 @@
 
     // CHORDS TRANSPOSE
 
-    let defaultChords: any = {}
+    const defaultChords = new Map<string, string>()
     let amountTransposed: number = 0
     $: if (showId && chordLines.length && $updateTransposed) getTransposed()
     function getTransposed() {
@@ -199,13 +161,14 @@
         localStorage.transposed = JSON.stringify(transposed)
 
         item.lines?.forEach((line) => {
-            if (!line.chords?.length || !line.text) return
+            if (!Array.isArray(line.chords) || !line.chords.length || !line.text) return
 
             let chords = JSON.parse(JSON.stringify(line.chords || []))
             chords?.forEach((chord: any) => {
-                if (!defaultChords[chord.id]) defaultChords[chord.id] = chord.key
+                if (!chord || typeof chord.key !== "string") return
+                if (!defaultChords.has(chord.id)) defaultChords.set(chord.id, chord.key)
 
-                let rootNote = defaultChords[chord.id]
+                const rootNote = defaultChords.get(chord.id)!
 
                 if (action === "reset") {
                     chord.key = rootNote
@@ -224,7 +187,9 @@
     const notes = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
     function transposeChord(chord: string, semitones: number) {
         // split the chord into root note, bass note, and chord quality
-        let [rootNote, bassNote, chordQuality] = chord.match(/([A-G]#?)(\/[A-G]#?)?(.*)/)?.slice(1) || []
+        const match = chord.match(/([A-G]#?)(\/[A-G]#?)?(.*)/)
+        if (!match || (internet && match.index !== 0)) return chord
+        let [, rootNote, bassNote, chordQuality] = match
 
         const transposedRootNote = transposeNote(rootNote)
         if (bassNote) bassNote = "/" + transposeNote(bassNote.slice(1))
@@ -243,7 +208,7 @@
     // UPDATE DYNAMIC VALUES e.g. {time_} EVERY SECOND
     // & update instantly when variables or item change
     $: slideText = getItemText(item)
-    $: hasDynamicValues = slideText.includes("{")
+    $: hasDynamicValues = !internet && slideText.includes("{")
 
     // only update if text contains dynamic values
     $: if (hasDynamicValues) startInterval()
@@ -269,19 +234,26 @@
         stopInterval()
         if (eventTimeout) clearTimeout(eventTimeout)
         if (blockTimeout) clearTimeout(blockTimeout)
-        clearInterval(cssInterval)
+        if (cssInterval) clearInterval(cssInterval)
     })
 
-    $: chordFontSize = chordLines.length ? (stageItem?.chords?.size || stageItem?.chordsData?.size || 60) * 0.65 : 0
-    $: chordsStyle = `--chord-size: ${chordLines.length ? fontSize * (chordFontSize / 100) : "undefined"}px;--chord-color: ${stageItem?.chords?.color || stageItem?.chordsData?.color || "#FF851B"};--scale: ${scale};`
+    // Keep Style passes zero to retain the authored text size. Chords still
+    // need a numeric size to position the lyric spacers and labels.
+    $: chordBase = fontSize || (internet && originalStyle ? Number(itemStyles["font-size"]) || Number(getStyles(stageStyle(item.lines?.[0]?.text?.[0]?.style, "text"), true)["font-size"]) || 100 : 0)
+    $: chordFontSize = chordLines.length ? stageNumber(stageItem?.chords?.size || stageItem?.chordsData?.size || 60, 60, 1, 800) * 0.65 : 0
+    $: chordColor = previewColor(stageItem?.chords?.color || stageItem?.chordsData?.color) || "#FF851B"
+    $: chordOffsetY = stageNumber(stageItem?.chords?.offsetY || (internet && stageItem?.chordsData?.offsetY) || 0, 0, -16384)
+    $: chordsStyle = chordLines.length ? `--chord-size: ${chordBase * (chordFontSize / 100)}px;--chord-color: ${chordColor};--scale: ${scale};` : `--scale: ${scale};`
+
+    $: hasActions = !internet && !!(item.button?.press || item.button?.release)
 
     function press() {
-        if (!item.button?.press) return
+        if (!hasActions || !item.button?.press) return
         send("RUN_ACTION", { id: item.button.press })
     }
 
     function release() {
-        if (!item.button?.release) return
+        if (!hasActions || !item.button?.release) return
         send("RUN_ACTION", { id: item.button.release })
     }
 
@@ -322,7 +294,7 @@
         setEventType("touch")
 
         // Only handle press/release actions
-        if (item.button?.press || item.button?.release) {
+        if (hasActions) {
             // Prevent default only for press/release actions to stop ghost clicks
             if (isMobileBrowser) {
                 e.preventDefault()
@@ -339,7 +311,7 @@
         if (lastEventType !== "touch") return
 
         // Only handle press/release actions
-        if (item.button?.press || item.button?.release) {
+        if (hasActions) {
             // Prevent default only for press/release actions
             if (isMobileBrowser) {
                 e.preventDefault()
@@ -356,7 +328,7 @@
         if (isMobileBrowser || isEventBlocked || lastEventType === "pointer" || lastEventType === "touch") return
 
         setEventType("mouse")
-        if (item.button?.press || item.button?.release) {
+        if (hasActions) {
             blockEvents()
             press()
         }
@@ -366,7 +338,7 @@
         // Only handle if we're in a mouse sequence and not mobile
         if (isMobileBrowser || lastEventType !== "mouse") return
 
-        if (item.button?.press || item.button?.release) {
+        if (hasActions) {
             release()
         }
     }
@@ -391,7 +363,7 @@
             setEventType("pointer")
         }
 
-        if (item.button?.press || item.button?.release) {
+        if (hasActions) {
             blockEvents()
             press()
         }
@@ -404,21 +376,21 @@
         if (e.pointerType === "touch" && lastEventType !== "touch") return
         if (e.pointerType !== "touch" && lastEventType !== "pointer") return
 
-        if (item.button?.press || item.button?.release) {
+        if (hasActions) {
             release()
         }
     }
 
     // Keyboard event handler for accessibility
     function handleKeyDown(e: KeyboardEvent) {
-        if (e.key === "Enter" || e.key === " ") {
+        if (!internet && (e.key === "Enter" || e.key === " ")) {
             e.preventDefault()
             press()
         }
     }
 
     function handleKeyUp(e: KeyboardEvent) {
-        if (e.key === "Enter" || e.key === " ") {
+        if (!internet && (e.key === "Enter" || e.key === " ")) {
             e.preventDefault()
             release()
         }
@@ -442,9 +414,9 @@
     }
 
     let updateTrigger = 0
-    const cssInterval = setInterval(() => updateTrigger++, 1000)
+    const cssInterval = internet ? null : setInterval(() => updateTrigger++, 1000)
 
-    $: cssVariables = createCSSVariables($variables, updateTrigger)
+    $: cssVariables = internet ? "" : createCSSVariables($variables, updateTrigger)
 </script>
 
 <svelte:window on:click={closeActions} />
@@ -453,10 +425,10 @@
 <div
     bind:this={thisElem}
     class="item"
-    class:clicked={item.button?.press || item.button?.release}
+    class:clicked={hasActions}
     style={style ? (getCustomStyle(itemStyle) || "") + cssVariables : null}
     class:chords={chordLines.length}
-    class:clickable={item.button?.press || item.button?.release}
+    class:clickable={hasActions}
     class:reveal={item.clickReveal && !clickRevealed}
     on:click={toggleActions}
     on:keydown={handleKeyDown}
@@ -467,8 +439,7 @@
     on:touchend={handleTouchEnd}
     on:mousedown={handleMouseDown}
     on:mouseup={handleMouseUp}
-    role="button"
-    tabindex={item.button?.press || item.button?.release ? 0 : -1}
+    {...internet ? {} : { role: "button", tabindex: hasActions ? 0 : -1 }}
 >
     <!-- can have more actions here if needed -->
     {#if actionButtons && (chordLines.length || false)}
@@ -485,26 +456,37 @@
     {/if}
 
     {#if item.lines}
-        <div class="align" style={style ? item.align : null} bind:this={alignElem}>
+        <div class="align" style={style ? stageStyle(item.align, "align") : null} bind:this={alignElem}>
             <div class="lines" style="{style ? lineStyleBox : ''}{chordsStyle}">
-                {#each createVirtualBreaks(item.lines) as line, i}
+                {#each internet ? item.lines : createVirtualBreaks(item.lines) as line, i}
                     {#if !maxLines || i < maxLines}
                         <!-- WIP chords are way bigger than stage preview for some reason -->
                         {#if chordLines[i]}
-                            <div class:first={i === 0} class="break chords" style="--font-size: {fontSize}px;--offsetY: {(stageItem?.chords?.offsetY || 0) * scale}px;">
-                                {@html chordLines[i]}
+                            <div class:first={i === 0} class="break chords" style="--font-size: {chordBase}px;--offsetY: {chordOffsetY * scale}px;">
+                                {#if internet}
+                                    {#each chordLines[i] as token}
+                                        <span class={token.kind} style={chordOffset(token.offset, scale)}>{token.value}</span>
+                                    {/each}
+                                {:else}
+                                    {@html lanChordHtml(chordLines[i])}
+                                {/if}
                             </div>
                         {/if}
-                        <div class="break" class:reveal={item?.lineReveal && revealed < i} style="{style ? lineStyle : ''}{style ? line.align : ''}">
+                        <div class="break" class:reveal={item?.lineReveal && revealed < i} style="{style ? lineStyle : ''}{style ? stageStyle(line.align, 'align') : ''}">
                             {#each line.text || [] as text}
-                                {@const value = text.value?.replaceAll("\n", "<br>") || "<br>"}
-                                {#key updateDynamic}
-                                    {#await replaceDynamicValues(value)}
-                                        <span style="{style ? scaleStylePx(text.style, scale) + (fontSize ? 'font-size: ' + fontSize + 'px;' : '') : 'font-size: ' + fontSize + 'px;'}{customStyle}">{@html getDynamicValue(value)}</span>
-                                    {:then newValue}
-                                        <span style="{style ? scaleStylePx(text.style, scale) + (fontSize ? 'font-size: ' + fontSize + 'px;' : '') : 'font-size: ' + fontSize + 'px;'}{customStyle}">{@html newValue}</span>
-                                    {/await}
-                                {/key}
+                                {@const spanStyle = (style ? scaleStylePx(stageStyle(text.style, "text"), scale) + (fontSize ? "font-size: " + fontSize + "px;" : "") : "font-size: " + fontSize + "px;") + stageStyle(customStyle, "text")}
+                                {#if internet}
+                                    <span style={spanStyle}>{stageText(text.value)}</span>
+                                {:else}
+                                    {@const value = text.value?.replaceAll("\n", "<br>") || "<br>"}
+                                    {#key updateDynamic}
+                                        {#await replaceDynamicValues(value)}
+                                            <span style={spanStyle}>{@html getDynamicValue(value)}</span>
+                                        {:then newValue}
+                                            <span style={spanStyle}>{@html newValue}</span>
+                                        {/await}
+                                    {/key}
+                                {/if}
                             {/each}
                         </div>
                     {/if}
@@ -525,17 +507,17 @@
         <!-- {:else if item?.type === "timer"}
         <Timer {item} id={item.timerId || ""} {today} style="font-size: {fontSize}px;" /> -->
     {:else if item?.type === "clock"}
-        <Clock autoSize={fontSize} {...item.clock} />
+        <Clock autoSize={fontSize} {...stageClock(item.clock)} />
         <!-- {:else if item?.type === "events"}
         <DynamicEvents {...item.events} /> -->
         <!-- {:else if item?.type === "variable"}
         <Variable {item} style="font-size: {fontSize}px;" /> -->
     {:else if item?.type === "icon"}
-        {#if item.customSvg}
+        {#if !internet && item.customSvg}
             <div class="customIcon">
                 {@html item.customSvg}
             </div>
-        {:else}
+        {:else if !internet || (!item.customSvg && typeof item.id === "string" && Object.hasOwn(customIcons, item.id))}
             <Icon style="zoom: {1 / ratio};" id={item.id || ""} fill white custom />
         {/if}
     {/if}

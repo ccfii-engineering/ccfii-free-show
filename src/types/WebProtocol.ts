@@ -21,6 +21,7 @@ export interface WebRequestMessage<P extends WebProtocolDef<P>, K extends keyof 
     id?: string
     channel: K
     data: P[K]["request"]
+    internetDeadline?: number
 }
 
 /** The union of messages a handler may reply with. */

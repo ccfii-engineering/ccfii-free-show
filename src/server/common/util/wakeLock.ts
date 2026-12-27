@@ -3,7 +3,7 @@
 export function requestWakeLock() {
     if ("wakeLock" in navigator) {
         try {
-            navigator.wakeLock.request("screen")
+            void navigator.wakeLock.request("screen").catch(() => {})
         } catch {
             // failed to acquire wake lock
         }

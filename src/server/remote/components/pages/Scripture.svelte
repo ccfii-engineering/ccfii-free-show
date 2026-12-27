@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { internet } from "../../../common/util/internet"
     import { tick, createEventDispatcher, onDestroy } from "svelte"
     import Button from "../../../common/components/Button.svelte"
     import Center from "../../../common/components/Center.svelte"
@@ -841,6 +842,7 @@
     }
 
     function highlightSearchTerm(text: string, searchTerm: string): string {
+        if (internet) text = text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
         if (!searchTerm.trim()) return text
 
         // Don't highlight if it looks like a scripture reference

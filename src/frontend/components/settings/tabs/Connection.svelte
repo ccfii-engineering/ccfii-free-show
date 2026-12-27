@@ -1,6 +1,7 @@
 <script lang="ts">
     import { onMount } from "svelte"
     import type { ContentProviderId } from "../../../../electron/contentProviders/base/types"
+    import type { Clients } from "../../../../types/Socket"
     import { Main } from "../../../../types/IPC/Main"
     import { requestMain, sendMain } from "../../../IPC/main"
     import { activePage, activePopup, activeShow, activeTriggerFunction, cloudSyncData, companion, connections, contentProviderData, disabledServers, maxConnections, notFound, obsData, outputs, popupData, ports, projectTemplates, providerConnections, serverData, special } from "../../../stores"
@@ -24,6 +25,20 @@
 
     onMount(async () => {
         ip = ((await requestMain(Main.IP)) || ["localhost"])[0]
+    })
+
+    let sharing: Record<string, boolean> = {}
+    onMount(() => {
+        async function refresh() {
+            for (const { id } of servers) {
+                if (id === "companion") continue
+                const status = await requestMain(Main.INTERNET_CONNECT, { app: id.toUpperCase() as Clients, action: "status" })
+                sharing[id] = status?.state === "live"
+            }
+        }
+        void refresh()
+        const timer = setInterval(refresh, 3000)
+        return () => clearInterval(timer)
     })
 
     // WIP reset in popups
@@ -205,6 +220,9 @@
                 <Icon id={server.icon} size={1.1} />
 
                 {server.name}
+                {#if sharing[server.id]}
+                    <span style="font-size: 0.8em;color: var(--secondary);">Internet live</span>
+                {/if}
 
                 {#if server.id === "companion"}
                     <span style="opacity: 0.5;font-size: 0.7em;margin-left: 5px;">WebSocket/REST/OSC/Companion</span>

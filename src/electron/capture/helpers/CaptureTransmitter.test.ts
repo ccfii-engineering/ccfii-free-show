@@ -61,7 +61,7 @@ describe("capture transmitter compatibility", () => {
         now += 500
         CaptureTransmitter.sendBufferToServer(captureId, image(10))
         expect(mocks.toServer).toHaveBeenCalledTimes(2)
-        expect(mocks.toServer).toHaveBeenLastCalledWith("OUTPUT_STREAM", expect.objectContaining({ channel: "STREAM" }))
+        expect(mocks.toServer).toHaveBeenLastCalledWith("OUTPUT_STREAM", expect.objectContaining({ channel: "STREAM" }), expect.any(Function))
     })
 
     it("limits stage frame pushes and downsizes wide frames for subscribers", () => {

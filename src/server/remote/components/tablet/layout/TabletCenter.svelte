@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { internet } from "../../../../common/util/internet"
     import { _set, active, activeDrawerTab, activeProject, activeShow, createShow, dictionary, drawer, isConnected, outShow, outSlide, project, projectsOpened, selectedSlides, templateScope, textCache, textDraft } from "../../../util/stores"
     import { uid } from "uid"
     import { translate, throttle } from "../../../util/helpers"
@@ -276,7 +277,9 @@
                                                     {#each item.lines as line}
                                                         <div class="break">
                                                             {#each line.text || [] as text}
-                                                                <span>{@html text.value}</span>
+                                                                <span
+                                                                    >{#if internet}{text.value}{:else}{@html text.value}{/if}</span
+                                                                >
                                                             {/each}
                                                         </div>
                                                     {/each}

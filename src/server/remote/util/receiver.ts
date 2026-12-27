@@ -1,3 +1,4 @@
+import { loginStorage } from "../../common/util/internet"
 import { sanitizeVerseText } from "../../../common/scripture/sanitizeVerseText"
 import type { RemoteOutTemp, RemoteResponses } from "../../../types/remote/protocol"
 import type { WebReceiverTable } from "../../../types/WebProtocol"
@@ -43,7 +44,7 @@ export const receiver: WebReceiverTable<RemoteResponses> = {
     ERROR: (data) => {
         if (data === "wrongPass") {
             setError(translate("remote.wrong_password"))
-            localStorage.removeItem("password")
+            loginStorage.removeItem("password")
             _update("password", "required", true)
         } else setError(data)
     },
@@ -59,7 +60,7 @@ export const receiver: WebReceiverTable<RemoteResponses> = {
     },
     ACCESS: () => {
         const storedPwd = _get("password").stored
-        if (storedPwd && storedPwd.length) localStorage.password = storedPwd
+        if (storedPwd && storedPwd.length) loginStorage.setItem("password", storedPwd)
         _set("isConnected", true)
 
         // Request current output data which should include scripture state

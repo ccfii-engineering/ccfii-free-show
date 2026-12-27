@@ -243,6 +243,30 @@ describe("media thumbnail", () => {
 })
 
 describe("media play", () => {
+    it("drops internet commands that expired in IPC or while resolving a media path", async () => {
+        connections.set({ REMOTE: { "internet-viewer": { entered: true, internet: true } } } as never)
+        const id = "internet-viewer"
+        await sendData(REMOTE, { id, channel: "OUT", data: "clear", internetDeadline: Date.now() - 1 })
+        expect(state.clearAll).not.toHaveBeenCalled()
+        await sendData(REMOTE, { id, channel: "OUT", data: "clear", internetDeadline: Date.now() + 2000 })
+        expect(state.clearAll).toHaveBeenCalledOnce()
+
+        const now = Date.now()
+        const clock = vi.spyOn(Date, "now").mockReturnValue(now)
+        try {
+            state.requestMainResult.mockResolvedValue({ status: "success", data: { path: "/m/a.png", kind: "image" } })
+            const play = (channel: string) => sendData(REMOTE, { id, channel, data: { requestId: "x", path: "/m/a.png" }, internetDeadline: now + 2000 } as ClientMessage)
+            const pending = [play("MEDIA_PLAY"), play("API:play_media")]
+            expect(state.requestMainResult).toHaveBeenCalledTimes(2)
+            clock.mockReturnValue(now + 2000)
+            await Promise.all(pending)
+            expect(state.playMedia).not.toHaveBeenCalled()
+            expect(only("MEDIA_PLAY_RESULT").data).toMatchObject({ ok: false, code: "unavailable" })
+        } finally {
+            clock.mockRestore()
+        }
+    })
+
     it("plays validated video with loop and mute options and answers ok", async () => {
         state.requestMainResult.mockResolvedValue({ status: "success", data: { path: "/m/clip.mp4", kind: "video", size: 1, modifiedAt: 1 } })
         await request("MEDIA_PLAY", { requestId: "p1", path: "/requested/clip.mp4", loop: true, muted: false })

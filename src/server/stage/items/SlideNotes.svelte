@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { internet } from "../../common/util/internet"
     import type { OutSlide } from "../../../types/Show"
     import { getLayoutRef } from "../helpers/show"
     import { showsCache } from "../util/stores"
@@ -7,7 +8,7 @@
     export let slideOffset: number = 0
     export let autoSize: number = 100
 
-    $: showRef = currentSlide ? getLayoutRef(currentSlide.id) : []
+    $: showRef = currentSlide ? getLayoutRef(currentSlide.id, internet ? currentSlide.layout : "", $showsCache) : []
 
     // GET CORRECT INDEX OFFSET, EXCLUDING DISABLED SLIDES
     $: slideIndex = currentSlide && currentSlide.index !== undefined && currentSlide.id !== "temp" ? currentSlide.index : null
@@ -30,13 +31,16 @@
     }
 
     $: slideId = slideIndex !== null && currentSlide ? showRef[slideIndex]?.id || null : null
-    $: slide = currentSlide && slideId ? $showsCache[currentSlide.id].slides[slideId] : null
-    $: notes = slide?.notes ? slide.notes.replaceAll("\n", "<br>") : ""
+    $: slide = currentSlide && slideId ? $showsCache[currentSlide.id]?.slides?.[slideId] : null
 </script>
 
 {#if slide}
     <div class="autoFontSize" style="font-size: {autoSize}px;">
-        {@html notes}
+        {#if internet}
+            <span style="white-space: pre-wrap;overflow-wrap: anywhere;">{slide.notes || ""}</span>
+        {:else}
+            {@html slide.notes ? slide.notes.replaceAll("\n", "<br>") : ""}
+        {/if}
     </div>
 {/if}
 

@@ -1,4 +1,7 @@
 <script lang="ts">
+    import { internet } from "../../common/util/internet"
+    import { previewColor } from "../../common/util/previewStyle"
+    import { stageAlign, stageBox, stageClock } from "../util/stagePresentation"
     import { onDestroy } from "svelte"
     import type { StageLayout } from "../../../types/Stage"
     import Center from "../../common/components/Center.svelte"
@@ -37,16 +40,14 @@
     const todayInterval = setInterval(() => (today = new Date()), 1000)
     onDestroy(() => clearInterval(todayInterval))
 
-    let itemStyles: any = getStyles(item.style, true)
+    const resolution = { width: window.innerWidth, height: window.innerHeight }
+    const { boxStyle, values: itemStyles, bounds: newSizes } = stageBox(item.style, resolution)
     // everything except the item's box scales with the window (the box uses the separate x/y ratios below)
     const SCALE_SKIP = ["top", "left", "width", "height"]
     $: baseFontSize = Number(itemStyles?.["font-size"] || 0) || 100 // item.autoFontSize ||
     $: fontSize = baseFontSize * scale
 
-    // dynamic resolution
-    let resolution = { width: window.innerWidth, height: window.innerHeight }
-
-    $: style = item.auto ? removeFontSize(item.style) : item.style
+    $: style = item.auto ? removeFontSize(boxStyle) : boxStyle
     function removeFontSize(style: string) {
         let fontSizeIndex = style.indexOf("font-size")
         if (fontSizeIndex < 0) return style
@@ -58,12 +59,6 @@
     const widthRatio = resolution.width / 1920 || 1
     const heightRatio = resolution.height / 1080 || 1
     const scale = Math.min(widthRatio, heightRatio) // uniform scale for fonts, strokes, paddings, ...
-    let newSizes = `;
-        top: ${itemStyles.top * heightRatio}px;
-        left: ${itemStyles.left * widthRatio}px;
-        width: ${itemStyles.width * widthRatio}px;
-        height: ${itemStyles.height * heightRatio}px;
-    `
 
     // labels scale with the layout and move inside the item when there is no room above it
     const labelFontSize = Math.max(14, Math.round(42 * scale))
@@ -127,16 +122,17 @@
 
 <!-- style + (id.includes("current_output") ? "" : newSizes) -->
 <!-- {show.settings.autoStretch === false ? '' : newSizes} -->
-<div class="item" class:border={stageLayout?.settings.labels} class:labelInside={stageLayout?.settings.labels && labelInside} class:isDisabledVariable style="{itemStyle}{id.includes('slide') && !id.includes('tracker') ? '' : textStyle}{newSizes}--labelColor: {stageLayout?.settings?.labelColor || '#d0a853'};--labelHeight: {Math.ceil(labelFontSize * 1.25)}px;--scale: {scale};{fixedWidth}">
+<div class="item" class:border={stageLayout?.settings.labels} class:labelInside={stageLayout?.settings.labels && labelInside} class:isDisabledVariable style="{itemStyle}{id.includes('slide') && !id.includes('tracker') ? '' : textStyle}{newSizes}--labelColor: {previewColor(stageLayout?.settings?.labelColor || '') || '#d0a853'};--labelHeight: {Math.ceil(labelFontSize * 1.25)}px;--scale: {scale};{fixedWidth}">
     {#if stageLayout?.settings.labels}
-        <div class="label" class:inside={labelInside} style="font-size: {labelFontSize}px;">{item.label || ""}</div>
+        <div class="label" class:internet class:inside={labelInside} style="font-size: {labelFontSize}px;">{item.label || ""}</div>
     {/if}
 
-    <div bind:this={alignElem} class="align" style="--align: {item.align};--text-align: {item.alignX};{item.type !== 'slide_text' || item.keepStyle ? 'height: 100%;' : ''}">
+    <div bind:this={alignElem} class="align" class:internet style="--align: {stageAlign(item.align, 'align-items')};--text-align: {stageAlign(item.alignX, 'text-align')};{item.type !== 'slide_text' || item.keepStyle ? 'height: 100%;' : ''}">
         <span style="pointer-events: none;width: 100%;height: 100%;">
             {#if item.type === "current_output" || id.includes("current_output")}
                 <!-- width gets squished when resized -->
-                <PreviewCanvas alpha={id.includes("_alpha")} id={stageLayout?.settings?.output} capture={$stream[id.includes("_alpha") ? "alpha" : "default"]} />
+                {@const source = item.currentOutput?.source || currentOutput?.id || stageLayout?.settings?.output}
+                <PreviewCanvas outputId={internet ? source : undefined} capture={$stream[internet ? source : id.includes("_alpha") ? "alpha" : "default"]} />
             {:else if item.type === "slide_text" || id.includes("slide")}
                 {@const slideBackground = slideOffset === 0 ? currentBackground : slideOffset === 1 ? currentBackground.next : null}
 
@@ -168,7 +164,7 @@
             {:else if item.type === "slide_tracker" || id.includes("slide_tracker")}
                 <SlideProgress tracker={item.tracker || {}} {ppt} autoSize={item.auto !== false ? autoSize : fontSize} />
             {:else if item.type === "clock" || id.includes("clock")}
-                <Clock autoSize={item.auto !== false ? autoSize : fontSize} style={false} {...item.clock} />
+                <Clock autoSize={item.auto !== false ? autoSize : fontSize} {...stageClock(item.clock)} />
             {:else if item.type === "timer"}
                 <Timer {item} id={item.timer?.id || item.timerId || firstTimerId || ""} {today} style={item.auto === false ? "" : `font-size: ${item.auto !== false ? autoSize : fontSize}px;`} />
             {:else if item.type === "media" || item.type === "camera"}
@@ -224,6 +220,21 @@
         display: flex;
         text-align: center;
         align-items: center;
+    }
+
+    .align.internet {
+        contain: paint;
+    }
+
+    /* Position the slide within the area left below an inside label. */
+    .align.internet > span {
+        position: relative;
+    }
+
+    .label.internet {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
     }
 
     .align div,

@@ -50,7 +50,7 @@
 
             capture = data
 
-            client.send("STREAM_DONE", { id: data.id, success: true })
+            if (!data.jpeg) client.send("STREAM_DONE", { id: data.id, success: true })
         },
         AUDIO_BUFFER: (data) => {
             if (audioSignal && audioMuted) return
@@ -85,7 +85,7 @@
 
     let lastUpdate = 0
     const frameRateLimit = 1000 / 30 // Limit to 30 FPS
-    $: if (capture) throttledUpdateCanvas()
+    $: if (capture.jpeg || capture.buffer) throttledUpdateCanvas()
     function throttledUpdateCanvas() {
         const now = Date.now()
         if (now - lastUpdate < frameRateLimit) return
@@ -96,9 +96,8 @@
     async function updateCanvas() {
         if (!canvas) return
 
-        const arr = new Uint8ClampedArray(capture.buffer)
-        const pixels = new ImageData(arr, capture.size.width, capture.size.height)
-        const bitmap = await createImageBitmap(pixels)
+        const picture = capture.jpeg ? new Blob([capture.jpeg], { type: "image/jpeg" }) : new ImageData(new Uint8ClampedArray(capture.buffer), capture.size.width, capture.size.height)
+        const bitmap = await createImageBitmap(picture)
 
         ctx.clearRect(0, 0, canvas.width, canvas.height)
         ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)

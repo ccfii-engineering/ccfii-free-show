@@ -1,3 +1,4 @@
+import { loginStorage } from "../../common/util/internet"
 import type { RemoteApiChannel, RemoteProtocol, RemoteRequestKey, RemoteResponseKey, RemoteResponses } from "../../../types/remote/protocol"
 import { toRemoteReplayRequest, REMOTE_PRE_AUTH_KEYS } from "../../../types/remote/protocol"
 import type { WebSendArgs } from "../../../types/WebProtocol"
@@ -15,7 +16,7 @@ const client = createWebClient<RemoteProtocol, RemoteResponses>({
     replay: toRemoteReplayRequest,
     onConnect: () => {
         // try accessing with saved password
-        const SAVED_PASSWORD = localStorage.password
+        const SAVED_PASSWORD = loginStorage.getItem("password")
         if (SAVED_PASSWORD) {
             _update("password", "remember", true)
             _update("password", "stored", SAVED_PASSWORD)

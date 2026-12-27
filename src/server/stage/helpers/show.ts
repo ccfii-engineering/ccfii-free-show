@@ -1,5 +1,6 @@
 import { get } from "svelte/store"
 import type { Show, Shows } from "../../../types/Show"
+import { internet } from "../../common/util/internet"
 import { getLayoutRef as getRef } from "../../common/util/show"
 import { awaitRequest } from "../util/socket"
 import { showsCache } from "../util/stores"
@@ -16,7 +17,7 @@ export function getDynamicValue(value: string) {
 let isRequested = new Map<string, number>()
 
 export async function replaceDynamicValues(value: string, _updater: number = 0) {
-    if (!value.includes("{")) return value
+    if (internet || !value.includes("{")) return value
 
     const now = Date.now()
     // only request when last request is over a second old

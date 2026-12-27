@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { previewColor } from "../../../common/util/previewStyle"
     import { onMount } from "svelte"
     import { getGroupName } from "../../../common/util/show"
     import { activeShow, mediaCache } from "../../util/stores"
@@ -25,6 +26,7 @@
         isIphone = /iPhone/i.test(navigator.userAgent || "")
     })
 
+    $: slideColor = previewColor(color)
     $: isCustomRes = resolution.width !== 1920 || resolution.height !== 1080
     // WIP get layout resolution
     // $: slideResolution = slide?.settings?.resolution
@@ -63,7 +65,7 @@
 <!-- class:right={overIndex === index && (!selected.length || index > selected[0])}
 class:left={overIndex === index && (!selected.length || index <= selected[0])} -->
 <div class="main" style="width: {100 / columns}%">
-    <div class="slide context #slide" class:disabled={layoutSlide.disabled} class:active class:picked role={picking ? "button" : undefined} aria-pressed={picking ? picked : undefined} data-picked={picking ? picked : undefined} style="background-color: {color};" tabindex={0} data-index={index} on:click>
+    <div class="slide context #slide" class:disabled={layoutSlide.disabled} class:active class:picked role={picking ? "button" : undefined} aria-pressed={picking ? picked : undefined} data-picked={picking ? picked : undefined} style="background-color: {slideColor};" tabindex={0} data-index={index} on:click>
         {#if shouldRenderItems}
             <Zoomed resolution={newResolution} background={slide.settings?.color || (slide.items.length ? "black" : "transparent")} bind:ratio>
                 <!-- class:ghost={!background} -->
@@ -97,7 +99,7 @@ class:left={overIndex === index && (!selected.length || index <= selected[0])} -
         <!-- TODO: BG: white, color: black -->
         <!-- style="width: {newResolution.width * zoom}px;" -->
 
-        <div class="label" title={slide.group === null ? "" : name || "—"} style={`color: ${color};border-bottom: 2px solid ${color || "var(--primary-darkest)"};`}>
+        <div class="label" title={slide.group === null ? "" : name || "—"} style={`color: ${slideColor};border-bottom: 2px solid ${slideColor || "var(--primary-darkest)"};`}>
             <span style="position: absolute;display: contents;">{index + 1}</span>
             <span class="text">{slide.group === null ? "" : name || "—"}</span>
         </div>

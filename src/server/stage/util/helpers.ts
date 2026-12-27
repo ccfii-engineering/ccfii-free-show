@@ -1,3 +1,4 @@
+import { internet, loginStorage } from "../../common/util/internet"
 import type { Dictionary } from "../../../types/Settings"
 import { clone } from "../../common/util/helpers"
 import { send } from "./socket"
@@ -27,7 +28,7 @@ export let lastAttemptedPassword = ""
 export function openLayout(id: string, password?: string) {
     lastAttemptedLayoutId = id
     if (password !== undefined) lastAttemptedPassword = password
-    const pwd = (password && password.length > 0) ? password : (localStorage.getItem("password_" + id) || localStorage.getItem("password") || "")
+    const pwd = password && password.length > 0 ? password : loginStorage.getItem("password_" + id) || (!internet && loginStorage.getItem("password")) || ""
 
     const layoutsList = _get("layouts") || []
     const layoutObj = layoutsList.find((a) => a.id === id)
@@ -39,5 +40,5 @@ export function openLayout(id: string, password?: string) {
 
     _set("selectedLayout", id)
     send("LAYOUT", { id, password: pwd })
-    localStorage.setItem("selectedLayout", id)
+    loginStorage.setItem("selectedLayout", id)
 }

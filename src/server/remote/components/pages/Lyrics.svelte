@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { internet } from "../../../common/util/internet"
     import { getGroupName } from "../../../common/util/show"
     import { GetLayout } from "../../util/output"
     import { send } from "../../util/socket"
@@ -44,7 +45,9 @@
                             {#each item.lines as line, lineIndex (line.id ? `${layoutSlide.id}-line-${line.id}` : `${layoutSlide.id}-line-${i}-${lineIndex}`)}
                                 <div class="break">
                                     {#each line.text || [] as text, textIndex (text.id ? `${layoutSlide.id}-text-${text.id}` : `${layoutSlide.id}-text-${i}-${textIndex}`)}
-                                        <span>{@html text.value}</span>
+                                        <span
+                                            >{#if internet}{text.value}{:else}{@html text.value}{/if}</span
+                                        >
                                     {/each}
                                 </div>
                             {/each}

@@ -1,4 +1,6 @@
 <script lang="ts">
+    import { internet } from "../../../common/util/internet"
+    import { previewColor, previewResolution } from "../../../common/util/previewStyle"
     import type { Resolution } from "../../../../types/Settings"
 
     export let background: string = "black"
@@ -10,8 +12,9 @@
     export let ratio: number = 1
     let baseWidth: number = 1920
     let baseHeight: number = 1080
-    $: baseWidth = resolution?.width ?? 1920
-    $: baseHeight = resolution?.height ?? 1080
+    $: dimensions = previewResolution(resolution)
+    $: baseWidth = dimensions?.width ?? 1920
+    $: baseHeight = dimensions?.height ?? 1080
     let slideHeight: number = 0
     // Fit to both width and height to avoid overflow on Safari
     $: ratio = Math.min(slideWidth / baseWidth, slideHeight / baseHeight)
@@ -20,7 +23,7 @@
 </script>
 
 <div class:center>
-    <div bind:offsetWidth={slideWidth} bind:offsetHeight={slideHeight} class="slide" class:hideOverflow class:checkered style="{$$props.style || ''}background-color: {background};aspect-ratio: {resolution.width}/{resolution.height};">
+    <div bind:offsetWidth={slideWidth} bind:offsetHeight={slideHeight} class="slide" class:internet class:hideOverflow class:checkered style="{$$props.style || ''}background-color: {previewColor(background)};aspect-ratio: {baseWidth}/{baseHeight};">
         <!-- Use transform scale for cross-browser support (Safari/Firefox do not support CSS zoom) -->
         <span style="display: inline-block; width: {baseWidth}px; height: {baseHeight}px; transform: scale({isFinite(ratio) && ratio > 0 ? ratio : 1}); transform-origin: top left; will-change: transform;">
             <slot />
@@ -31,6 +34,10 @@
 <style>
     .slide {
         position: relative;
+    }
+
+    .slide.internet {
+        contain: paint;
     }
 
     .slide :global(.item) {

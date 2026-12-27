@@ -2,6 +2,7 @@
 
 <script lang="ts">
     import { type RemotePptState } from "../../../common/presentation/pptRemoteState"
+    import { previewColor } from "../../common/util/previewStyle"
     import { progressData } from "../util/stores"
 
     export let tracker: any
@@ -14,7 +15,7 @@
     // only the number item follows the deck; bar, group and project trackers stay show based
     $: usePpt = type === "number"
     $: projectMetadata = tracker.projectMetadata || "name"
-    $: accent = tracker.accent
+    $: accent = previewColor(tracker.accent)
 
     $: progress = $progressData.progress || {}
     let layoutGroups: any[] = []

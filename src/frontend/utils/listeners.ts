@@ -3,7 +3,7 @@ import { OUTPUT, REMOTE, STAGE } from "../../types/Channels"
 import { midiInListen } from "../components/actions/midi"
 import { loadShows } from "../components/helpers/setShow"
 import { getShowCacheId, updateCachedShow, updateCachedShows, updateShowsList } from "../components/helpers/show"
-import { $, actions, actionTags, activeProject, activeScripture, activeShow, activeTimers, audioChannelsData, audioData, cachedShowsData, driveKeys, events, folders, groups, openedFolders, outputs, outputSlideCache, overlayCategories, overlays, presentationData, projects, refreshSlideThumbnails, runningActions, scriptures, shows, showsCache, special, stageShows, styles, templateCategories, templates, timeFormat, timers, triggers, variables, variableTags, volume } from "../stores"
+import { $, actions, actionTags, activeProject, activeScripture, activeShow, activeTimers, audioChannelsData, audioData, cachedShowsData, driveKeys, events, folders, groups, openedFolders, outputs, outputSlideCache, overlayCategories, overlays, presentationData, projects, refreshSlideThumbnails, remotePassword, runningActions, scriptures, shows, showsCache, special, stageShows, styles, templateCategories, templates, timeFormat, timers, triggers, variables, variableTags, volume } from "../stores"
 import { hasNewerUpdate } from "./common"
 import { driveConnect } from "./drive"
 import { convertBackgrounds, getOutputStyleTemplateId } from "./remoteTalk"
@@ -12,6 +12,16 @@ import { send } from "./request"
 import { arrayToObject, eachConnection, filterObjectArray, sendData, timedout } from "./sendData"
 
 export function storeSubscriber() {
+    // Policy edits invalidate previously granted credentials and subscriptions.
+    remotePassword.subscribe(() => window.api.send(REMOTE, { channel: "INTERNET_RESET" }))
+    stageShows.subscribe(() => window.api.send(STAGE, { channel: "INTERNET_RESET" }))
+    let outputSources = ""
+    outputs.subscribe((value) => {
+        const next = JSON.stringify(Object.entries(value).map(([id, output]) => [id, output.enabled, output.name, output.stageOutput]))
+        if (outputSources !== next) window.api.send(STAGE, { channel: "INTERNET_RESET" })
+        outputSources = next
+    })
+
     shows.subscribe(async (data) => {
         if (await hasNewerUpdate("LISTENER_SHOWS", 200)) return
 

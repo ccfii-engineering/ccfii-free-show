@@ -1,4 +1,6 @@
 <script lang="ts">
+    import { internet } from "../../../common/util/internet"
+    import { previewFit, previewStyle } from "../../../common/util/previewStyle"
     import type { Item } from "../../../../types/Show"
     import autosize, { type AutosizeTypes } from "../../../common/util/autosize"
     import { createVirtualBreaks } from "../../../common/util/show"
@@ -75,7 +77,7 @@
 
         const textArray = Array.isArray(item?.lines?.[0]?.text) ? item.lines[0].text : []
         const itemText = textArray.filter((a) => !a.customType?.includes("disableTemplate")) || []
-        let itemFontSize = Number(getStyles(itemText[0]?.style, true)?.["font-size"] || "") || 100
+        let itemFontSize = Number(getStyles(previewStyle(itemText[0]?.style), true)?.["font-size"] || "") || 100
 
         defaultFontSize = itemFontSize
         if (type === "growToFit") maxFontSize = itemFontSize
@@ -94,23 +96,23 @@
 
         fontSize = autosize(elem as HTMLElement, { type, textQuery, defaultFontSize, maxFontSize })
     }
-
-    function getCustomStyle(style: string) {
-        // let outputResolution = // get actual output resolution
-        // style = percentageStylePos(style, outputResolution)
-        return style
-    }
 </script>
 
 {#if !item.clickReveal || clickRevealed}
-    <div class="item" style={getCustomStyle(item.style)} bind:this={itemElem}>
+    <div class="item" style={previewStyle(item.style)} bind:this={itemElem}>
         {#if item.lines}
-            <div class="align" style={item.align}>
-                <div class="lines" style={lineStyleBox}>
+            <div class="align" style={previewStyle(item.align)}>
+                <div class="lines" style={previewStyle(lineStyleBox)}>
                     {#each visibleLines(item.lines) as { line }}
-                        <div class="break" style="{lineStyle}{line.align}">
+                        <div class="break" style={previewStyle(`${lineStyle}${line.align}`)}>
                             {#each line.text || [] as text}
-                                <span style="{text.style};{fontSize ? `font-size: ${fontSize}px;` : ''}">{@html text.value?.replaceAll("\n", "<br>") || "<br>"}</span>
+                                <span style="{previewStyle(text.style)};{fontSize ? `font-size: ${fontSize}px;` : ''}">
+                                    {#if internet}
+                                        {text.value?.replaceAll("<br>", "\n") || "\n"}
+                                    {:else}
+                                        {@html text.value?.replaceAll("\n", "<br>") || "<br>"}
+                                    {/if}
+                                </span>
                             {/each}
                         </div>
                     {/each}
@@ -118,11 +120,11 @@
             </div>
         {:else if item.type === "media" && item.src}
             {#if mediaSources === undefined || mediaSource}
-                <img src={mediaSource} style="width:100%;height:100%;object-fit:{item.fit || 'contain'};" alt="" />
+                <img src={mediaSource} style="width:100%;height:100%;object-fit:{previewFit(item.fit || 'contain')};" alt="" />
             {:else}
                 <div class="unavailable-media"><Icon id="image" size={2.2} /></div>
             {/if}
-        {:else if item.type === "icon" && item.customSvg}
+        {:else if !internet && item.type === "icon" && item.customSvg}
             <div class="customSvg">{@html item.customSvg}</div>
         {/if}
     </div>

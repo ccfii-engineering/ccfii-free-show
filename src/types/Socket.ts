@@ -1,4 +1,5 @@
 export interface Message {
+    internetDeadline?: number
     channel: string
     data?: any
     id?: string
@@ -9,6 +10,7 @@ export interface Message {
 
 export type Clients = "REMOTE" | "STAGE" | "CONTROLLER" | "OUTPUT_STREAM"
 export interface ClientMessage {
+    internetDeadline?: number
     channel: ClientChannels
     id?: DeviceID
     api?: string // API ACTION ID (channel: "API:id")
@@ -22,4 +24,16 @@ type ClientChannels = "API" | "CONNECTION" | "DISCONNECT" | "ERROR" | "DATA" | "
 export interface ServerData {
     outputId?: string
     sendAudio?: boolean
+}
+
+export interface InternetCommand {
+    app: Clients
+    action: "start" | "stop" | "status"
+}
+
+export interface InternetStatus {
+    state: "off" | "unavailable" | "connecting" | "live" | "error" | "expired"
+    url?: string
+    expiresAt?: number
+    viewers?: number
 }

@@ -1,3 +1,4 @@
+import { internetCommandExpired } from "../../../common/internetControl"
 import { getDocument, GlobalWorkerOptions } from "pdfjs-dist"
 import { get } from "svelte/store"
 import { STAGE } from "../../../types/Channels"
@@ -190,9 +191,10 @@ export async function startProjectItemByName(name: string) {
     else if (item.type === "player") setOutput("background", { id: item.id, type: "player" })
 }
 
-export async function selectSlideByIndex(data: API_slide_index) {
+export async function selectSlideByIndex(data: API_slide_index, internetDeadline?: number) {
     if (data.showId) await loadShows([data.showId])
 
+    if (internetCommandExpired(internetDeadline)) return
     const showRef = _show(data.showId || "active")
         .layouts(data.layoutId ? [data.layoutId] : "active")
         .ref()[0]
@@ -499,8 +501,9 @@ export function stopTimerByName(name: string) {
 
 // SHOW
 
-export async function changeShowLayout(data: API_layout) {
+export async function changeShowLayout(data: API_layout, internetDeadline?: number) {
     await loadShows([data.showId])
+    if (internetCommandExpired(internetDeadline)) return
     updateShowsCache((a) => {
         if (!a[data.showId]?.layouts[data.layoutId]) return a
 
@@ -620,7 +623,7 @@ export function getClearedState() {
 
 // "1.1.1,2,3" = "Gen 1:1-3"
 // or "John 3:16" / "1 John 1:4-6"
-export async function startScripture(data: API_scripture) {
+export async function startScripture(data: API_scripture, internetDeadline?: number) {
     const split = data.reference.split(".")
     const book = Number(split[0])
     const chapter = Number(split[1])
@@ -643,6 +646,7 @@ export async function startScripture(data: API_scripture) {
         ref = { book: resolved.book, chapter: resolved.chapter, verses: [resolved.verses] }
     }
 
+    if (internetCommandExpired(internetDeadline)) return
     if (get(activePage) !== "edit") activePage.set("show")
     if (data.id) setDrawerTabData("scripture", data.id) // use active if no ID
     activeDrawerTab.set("scripture")

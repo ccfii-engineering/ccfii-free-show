@@ -13,7 +13,7 @@ import type { Output } from "../Output"
 import type { Folders, Projects } from "../Projects"
 import type { Dictionary, Resolution, Themes } from "../Settings"
 import type { Overlays, Show, Shows, Templates, TrimmedShows } from "../Show"
-import type { ServerData } from "../Socket"
+import type { InternetCommand, InternetStatus, ServerData } from "../Socket"
 import type { StageLayouts } from "../Stage"
 import type { ControllerPresenterThumbnailIPCRequest, ControllerPresenterThumbnailResult, RemoteMediaCloseRequest, RemoteMediaPage, RemoteMediaPageIPCRequest, RemoteMediaPathIPCRequest, RemoteMediaResolvedPath, RemoteMediaThumbnail, RemoteMediaThumbnailIPCRequest } from "../remote/control"
 import type { Event } from "./../Calendar"
@@ -120,6 +120,7 @@ export enum Main {
     PRESENTATION_CONTROL = "PRESENTATION_CONTROL",
     START = "START",
     STOP = "STOP",
+    INTERNET_CONNECT = "INTERNET_CONNECT",
     SERVER_DATA = "SERVER_DATA",
     WEBSOCKET_START = "WEBSOCKET_START",
     WEBSOCKET_STOP = "WEBSOCKET_STOP",
@@ -233,6 +234,7 @@ export interface MainSendPayloads {
     [Main.START_SLIDESHOW]: { path: string; program: string; token?: string; outputId?: string }
     [Main.PRESENTATION_CONTROL]: { action: string; /** the launch the action is for: a step of another launch is dropped */ token?: string }
     [Main.START]: { ports: { [key: string]: number }; max: number; disabled: { [key: string]: boolean }; data: { [key: string]: ServerData } }
+    [Main.INTERNET_CONNECT]: InternetCommand
     [Main.SERVER_DATA]: { [key: string]: any }
     [Main.WEBSOCKET_START]: number
     [Main.API_TRIGGER]: { action: string; returnId: string; data: any }
@@ -373,6 +375,7 @@ export interface MainReturnPayloads {
     [Main.READ_BIBLES_FOLDER]: { path: string; name: string }[]
     [Main.FILE_INFO]: { path: string; stat: Stats; extension: string; folder: boolean } | null
     [Main.READ_FOLDER]: Promise<{ [key: string]: FileFolder } | FolderScanComplete>
+    [Main.INTERNET_CONNECT]: InternetStatus
     [Main.REMOTE_MEDIA_PAGE]: Promise<RemoteMediaPage>
     [Main.REMOTE_MEDIA_RESOLVE]: Promise<RemoteMediaResolvedPath>
     [Main.REMOTE_MEDIA_THUMBNAIL]: Promise<RemoteMediaThumbnail>

@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { internet } from "../../common/util/internet"
     import Icon from "../../common/components/Icon.svelte"
     import Brand from "../../common/components/Brand.svelte"
     import { getValue } from "../../common/util/helpers"
@@ -26,7 +27,7 @@
                     <span class="icon" aria-hidden="true">
                         <Icon id="locked" size={1.1} white />
                     </span>
-                    <input id="password-input" class="input" type="password" name="password" autocomplete="current-password" placeholder={translate("remote.password", $dictionary)} on:input={(e) => _update("password", "stored", getValue(e))} on:change={(e) => _update("password", "stored", getValue(e))} value={$password.stored} />
+                    <input id="password-input" class="input" type="password" name="password" autocomplete={internet ? "off" : "current-password"} placeholder={translate("remote.password", $dictionary)} on:input={(e) => _update("password", "stored", getValue(e))} on:change={(e) => _update("password", "stored", getValue(e))} value={$password.stored} />
                 </div>
             </div>
 

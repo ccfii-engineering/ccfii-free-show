@@ -341,7 +341,7 @@ export async function closeApp() {
         }
 
         await timeout(stopAllInteractions(), 500)
-        await timeout(stopRemoteController(), 500)
+        if (get(special).remoteController) await timeout(stopRemoteController(), 500)
         autoDisableRemoteController()
     } catch (e) {
         console.error("Could not stop interactions before closing!", e)

@@ -1,4 +1,6 @@
 <script lang="ts">
+    import InternetConnect from "./InternetConnect.svelte"
+    import type { Clients } from "../../../../types/Socket"
     import qrcode from "qrcode-generator"
     import { onMount } from "svelte"
     import { Main } from "../../../../types/IPC/Main"
@@ -22,8 +24,9 @@
 
     let remoteController = $popupData.remoteController
     let controllerId = $special.remoteControllerId
-    if (!controllerId) setRemoteId()
+    if (remoteController && $special.remoteController && !controllerId) setRemoteId()
     function setRemoteId() {
+        if (!$special.remoteController) return
         if (controllerId) stopRemoteController(controllerId)
 
         // a string of 6 random characters
@@ -74,6 +77,7 @@
     }
 
     let options = false
+    let internet = false
 
     const RESERVED_PORTS = { nowPlaying: [5502], WebSocket: [5505], REST: [5506], companion: [5505, 5506], remote: [5510], stage: [5511], controller: [5512], output_stream: [5513] }
     $: isReserved = !RESERVED_PORTS[id]?.includes(port) && Object.values(RESERVED_PORTS).flat().includes(port)
@@ -168,22 +172,29 @@
                 <Icon id="launch" white />
             </Link>
         {:else}
-            <p><T id="settings.connect" />:</p>
-            <Link {url}>
-                {url}
-                <Icon id="launch" white />
-            </Link>
+            {#if !remoteController && id}
+                {#key id}
+                    <InternetConnect app={id.toUpperCase() as Clients} bind:internet />
+                {/key}
+            {/if}
+            {#if !internet}
+                <p><T id="settings.connect" />:</p>
+                <Link {url}>
+                    {url}
+                    <Icon id="launch" white />
+                </Link>
 
-            <br />
+                <br />
 
-            {#if ip === "localhost"}
-                <p style="text-align: start;">
-                    <T id="error.ip" />
-                    <!-- <br />Should look similar to this: 192.168.1.100 -->
-                </p>
-            {:else if qrImg}
-                <p style="margin-bottom: 5px;"><T id="settings.connect_qr" />:</p>
-                {@html qrImg}
+                {#if ip === "localhost"}
+                    <p style="text-align: start;">
+                        <T id="error.ip" />
+                        <!-- <br />Should look similar to this: 192.168.1.100 -->
+                    </p>
+                {:else if qrImg}
+                    <p style="margin-bottom: 5px;"><T id="settings.connect_qr" />:</p>
+                    {@html qrImg}
+                {/if}
             {/if}
         {/if}
 

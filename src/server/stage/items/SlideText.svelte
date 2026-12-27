@@ -1,5 +1,7 @@
 <script lang="ts">
     import type { Item, Line, OutSlide } from "../../../types/Show"
+    import { internet } from "../../common/util/internet"
+    import { previewResolution } from "../../common/util/previewStyle"
     import { getStyleResolution } from "../../common/util/getStyleResolution"
     import { clone } from "../../common/util/helpers"
     import Main from "../components/Main.svelte"
@@ -89,14 +91,16 @@
     $: revealed = slideOffset === 0 ? (currentSlide?.revealCount || 0) - 1 : -1
 
     // "Keep Style" renders items at their original position/size inside a slide-resolution canvas (matching the app)
-    $: slideResolution = (slide as any)?.settings?.resolution || { width: 1920, height: 1080 }
+    $: slideResolution = previewResolution((slide as any)?.settings?.resolution || { width: 1920, height: 1080 })
 </script>
 
+<!-- A replacement Internet item starts with its own bounds and original chords,
+     even if the show reuses a chord ID after a local transpose. -->
 {#if slide}
     {#if style}
         <Main let:width let:height>
             <Zoomed show={{ settings: { resolution: slideResolution } }} dynamicResolution={false} style={getStyleResolution(slideResolution, width, height, "fit")} center>
-                {#each items as item, i}
+                {#each items as item, i (internet ? item : i)}
                     {#if !itemNumber || itemNumber - 1 === i}
                         <Textbox showId={currentSlide.id} {item} originalStyle customStyle={textStyle} {chords} {stageItem} maxLines={Number(slideOffset !== 0 && stageItem.lineCount)} autoSize={(item.textFit !== "none" || item.auto) && autoSize} fontSize={0} {autoStage} {clickRevealed} {revealed} />
                     {/if}
@@ -104,7 +108,7 @@
             </Zoomed>
         </Main>
     {:else}
-        {#each items as item}
+        {#each items as item, i (internet ? item : i)}
             <Textbox showId={currentSlide.id} {item} style={false} customStyle={textStyle} {chords} {stageItem} maxLines={Number(slideOffset !== 0 && stageItem.lineCount)} {autoSize} {fontSize} {autoStage} {clickRevealed} {revealed} />
         {/each}
     {/if}

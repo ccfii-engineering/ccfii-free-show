@@ -5,14 +5,16 @@ import http from "http"
 import { join } from "path"
 import { Server, type Socket } from "socket.io"
 import type { Main, MainSendPayloads } from "../types/IPC/Main"
-import type { Message, ServerData } from "../types/Socket"
+import type { InternetCommand, InternetStatus, Message, ServerData } from "../types/Socket"
 import { CaptureHelper } from "./capture/CaptureHelper"
 import { publishPort, unpublishPorts } from "./data/bonjour"
+import { InternetConnect } from "./internetConnect"
 import { toApp } from "./index"
 import { OutputHelper } from "./output/OutputHelper"
 
 type ServerName = "REMOTE" | "STAGE" | "CONTROLLER" | "OUTPUT_STREAM"
 interface ServerValues {
+    internet?: InternetConnect
     port: number
     server: http.Server
     io: Server
@@ -93,6 +95,25 @@ function createServerInstance(id: ServerName) {
     if (id === "STAGE") stageStreamSubscribers = {}
 
     const instance = servers[id]!
+    instance.internet = new InternetConnect(id, {
+        active: () => servers[id] === instance && instance.server.listening && desiredLifecycle.revision === settledRevision && desiredLifecycle.configuration?.disabled[id.toLowerCase()] === false,
+        join(socketId) {
+            if (Object.keys(instance.connections).length >= instance.max) return false
+            instance.connections[socketId] = { name: "Internet" }
+            toApp(id, { channel: "CONNECTION", id: socketId, data: { name: "Internet", internet: true } })
+            return true
+        },
+        leave: (socketId) => disconnect(id, socketId, instance),
+        receive(msg) {
+            if (id === "STAGE") updateStageStreamSubscription(msg.id!, msg.channel)
+            if (id === "CONTROLLER" && msg.channel === "OUTPUT_FRAME") {
+                void sendInternetControllerFrame(instance, msg.id!, msg.data.outputId)
+                return
+            }
+            toApp(id, msg)
+        }
+    })
+    server.once("close", () => instance.internet?.stop())
     // RECEIVE CONNECTION FROM CLIENT
     io.on("connection", (socket) => {
         if (Object.keys(instance.connections).length >= instance.max) {
@@ -105,11 +126,38 @@ function createServerInstance(id: ServerName) {
     })
 }
 
+export function internetConnect({ app, action }: InternetCommand): InternetStatus {
+    const share = servers[app]?.internet
+    if (!share) return { state: "unavailable" }
+    if (action === "start") share.start()
+    if (action === "stop") share.stop()
+    return share.current
+}
+
+async function sendInternetControllerFrame(instance: ServerValues, id: string, outputId: string) {
+    const window = OutputHelper.getOutput(outputId)?.window
+    if (!window || window.isDestroyed()) return
+    try {
+        const frame = await CaptureHelper.captureBase64Frame(window)
+        if (window.isDestroyed() || !instance.connections[id]) return
+        const { width, height } = window.getBounds()
+        instance.internet?.publish({ id, channel: "OUTPUT_FRAME", data: { frame, width, height, outputId } })
+    } catch {
+        // The window may have been replaced during capture.
+    }
+}
+
 function registerIpcBridge(id: ServerName) {
     // SEND DATA FROM APP TO CLIENT (uses the current io instance via ioServers, so it survives server recreation)
     ipcMain.on(id, (_e: IpcMainEvent, msg: Message) => {
         const io = ioServers[id]
         if (!io) return
+        if (msg?.channel === "INTERNET_RESET") {
+            servers[id]?.internet?.stop()
+            return
+        }
+        servers[id]?.internet?.publish(msg)
+        if (msg?.channel === "INTERNET_LAYOUT" || msg?.id?.startsWith("internet-")) return
         if (msg?.id) io.to(msg.id).emit(id, msg)
         else io.emit(id, msg)
     })
@@ -142,6 +190,7 @@ export function closeServers(): Promise<void> {
 }
 
 function requestServerLifecycle(configuration?: ServerConfiguration): Promise<void> {
+    for (const instance of Object.values(servers)) instance?.internet?.stop()
     const revision = ++lifecycleRevision
     desiredLifecycle = { revision, configuration }
     latestLifecycleCompletion?.resolve()
@@ -336,7 +385,11 @@ function listenServer(id: ServerName, instance: ServerValues, revision: number):
 }
 
 let responded: { [key: string]: boolean } = {}
-export function toServer(id: ServerName, msg: any) {
+export function toServer(id: ServerName, msg: any, jpeg?: () => Buffer) {
+    if (id === "OUTPUT_STREAM" && jpeg) {
+        const source = servers[id]?.data.outputId
+        if (!source || source === msg.data.id) servers[id]?.internet?.frame(msg.data.id, jpeg, msg.data.size)
+    }
     if (msg.channel === "STREAM") {
         // only send if responded
         if (responded[msg.data.id] === false) return
@@ -367,7 +420,12 @@ export function getStageStreamSubscriberIds(): string[] {
 // send only to subscribed sockets - text-only stage clients should never receive frame data
 export function toStageStreamSubscribers(msg: any) {
     const io = ioServers.STAGE
-    if (io) getStageStreamSubscriberIds().forEach((id) => io.to(id).emit("STAGE", msg))
+    if (io)
+        getStageStreamSubscriberIds().forEach((id) => {
+            if (id.startsWith("internet-")) {
+                servers.STAGE?.internet?.publish({ id, channel: "STREAM_FRAME", data: { id: msg.data.id, jpeg: msg.data.jpeg.toString("base64"), size: msg.data.size } })
+            } else io.to(id).emit("STAGE", msg)
+        })
 }
 
 // FUNCTIONS
@@ -401,13 +459,13 @@ function initialize(id: ServerName, socket: Socket, instance: ServerValues) {
     })
 
     // DISCONNECT
-    socket.on("disconnect", () => disconnect(id, socket, instance))
+    socket.on("disconnect", () => disconnect(id, socket.id, instance))
 }
 
-function disconnect(id: ServerName, socket: Socket, instance: ServerValues) {
-    toApp(id, { channel: "DISCONNECT", id: socket.id })
-    delete instance.connections[socket.id]
-    if (id === "STAGE" && servers[id] === instance) delete stageStreamSubscribers[socket.id]
+function disconnect(id: ServerName, socketId: string, instance: ServerValues) {
+    toApp(id, { channel: "DISCONNECT", id: socketId })
+    delete instance.connections[socketId]
+    if (id === "STAGE" && servers[id] === instance) delete stageStreamSubscribers[socketId]
 }
 
 // https://stackoverflow.com/a/59706252

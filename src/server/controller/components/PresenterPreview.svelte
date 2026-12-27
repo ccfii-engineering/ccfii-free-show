@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { previewFit, previewResolution } from "../../common/util/previewStyle"
     import { getItemWithMostLines, getOutputLineWindow, getRevealLineWindow } from "../../../common/outputLineWindows"
     import type { ControllerPresenterPreview } from "../../../types/remote/control"
     import Textbox from "../../remote/components/show/Textbox.svelte"
@@ -10,7 +11,7 @@
     export let preview: PreviewData | null = null
     export let thumbnails: Record<string, string> = {}
 
-    $: resolution = preview?.slide?.settings?.resolution || { width: 1920, height: 1080 }
+    $: resolution = previewResolution(preview?.slide?.settings?.resolution || { width: 1920, height: 1080 })
     $: backgroundKey = (preview?.layoutSlide as any)?.data?.background || (preview?.layoutSlide as any)?.background || preview?.slide?.settings?.backgroundImage || ""
     $: backgroundPath = backgroundKey ? mediaPath(backgroundKey) : ""
     $: backgroundSource = thumbnails && backgroundPath ? imageSource(backgroundPath, backgroundKey) : ""
@@ -58,7 +59,7 @@
     <div class="preview-frame">
         <Zoomed {resolution} background={preview.slide.settings?.color || "black"}>
             {#if backgroundSource}
-                <img class="background-image" src={backgroundSource} alt="" draggable="false" style={`width:${resolution.width}px;height:${resolution.height}px;object-fit:${backgroundFit};`} />
+                <img class="background-image" src={backgroundSource} alt="" draggable="false" style={`width:${resolution.width}px;height:${resolution.height}px;object-fit:${previewFit(backgroundFit)};`} />
             {/if}
             {#each preview.slide.items || [] as item, index (`${item.id || item.src || "item"}-${index}`)}
                 {@const lineWindow = getItemLineWindow(preview, item)}

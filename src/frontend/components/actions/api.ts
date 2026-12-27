@@ -215,7 +215,7 @@ export const API_ACTIONS = {
     id_select_show: (data: API_id) => selectShowById(data.id),
     name_select_show: (data: API_strval) => selectShowByName(data.value), // BC
     start_show: (data: API_id) => startShowSync(data.id),
-    change_layout: (data: API_layout) => changeShowLayout(data),
+    change_layout: (data: API_layout, internetDeadline?: number) => changeShowLayout(data, internetDeadline),
     set_plain_text: (data: RemoteTextSaveRequest) => saveRemoteText(data),
     set_show: (data: API_id_value) => setShowAPI(data.id, data.value),
     rearrange_groups: (data: API_rearrange) => rearrangeGroups(data),
@@ -233,7 +233,7 @@ export const API_ACTIONS = {
     ppt_next: (data: { token?: string }) => OutputHelper.stepLiveDeck("next", data?.token),
     ppt_previous: (data: { token?: string }) => OutputHelper.stepLiveDeck("previous", data?.token),
     random_slide: () => randomSlide(),
-    index_select_slide: (data: API_slide_index) => selectSlideByIndex(data), // BC
+    index_select_slide: (data: API_slide_index, internetDeadline?: number) => selectSlideByIndex(data, internetDeadline), // BC
     name_select_slide: (data: API_strval) => selectSlideByName(data.value), // BC
     id_select_group: (data: API_id) => gotoGroup(data.id), // BC
 
@@ -266,7 +266,7 @@ export const API_ACTIONS = {
     id_select_overlay: (data: API_id) => selectOverlayById(data.id),
 
     // SCRIPTURE
-    start_scripture: (data: API_scripture) => startScripture(data), // BC
+    start_scripture: (data: API_scripture, internetDeadline?: number) => startScripture(data, internetDeadline), // BC
     scripture_next: () => triggerFunction("scripture_next"), // BC
     scripture_previous: () => triggerFunction("scripture_previous"), // BC
 

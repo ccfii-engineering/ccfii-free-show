@@ -11,7 +11,7 @@ import { getCurrentProjectIndexes, getProjectItems } from "../components/helpers
 import { getGroupName, getLayoutRef } from "../components/helpers/show"
 import { _show } from "../components/helpers/shows"
 import { getCustomStageLabel } from "../components/stage/stage"
-import { actions, activeProject, activeShow, events, groups, media, outputs, projects, showsCache, stageShows, timeFormat, timers, variables } from "../stores"
+import { actions, activeProject, activeShow, events, groups, media, outputs, outputSlideCache, projects, showsCache, stageShows, timeFormat, timers, variables } from "../stores"
 import { connections } from "./../stores"
 import { translateText } from "./language"
 import { sendPptStateToStageConnection } from "./pptBroadcast"
@@ -20,7 +20,12 @@ import { resolveStageOutputId } from "./stageOutput"
 import { arrayToObject, filterObjectArray, sendData, setConnectedState } from "./sendData"
 
 // WIP loading different paths, might cause returned base64 to be different than it should if previous thumbnail finishes after
-export async function sendBackgroundToStage(outputId, updater = get(outputs), returnPath = false) {
+function sendStageContent(channel: string, data: any, connectionId?: string) {
+    if (connectionId?.startsWith("internet-")) window.api.send(STAGE, { id: connectionId, channel, data })
+    else send(STAGE, [channel], data)
+}
+
+export async function sendBackgroundToStage(outputId, updater = get(outputs), returnPath = false, connectionId?: string) {
     const currentOutput = updater[outputId]?.out
     const next = await getNextBackground(currentOutput?.slide || null, returnPath)
     const next2 = await getNextBackground(currentOutput?.slide || null, returnPath, 2)
@@ -32,7 +37,7 @@ export async function sendBackgroundToStage(outputId, updater = get(outputs), re
     }
 
     if (!path && !next.path?.length) {
-        if (!returnPath) send(STAGE, ["BACKGROUND"], { path: "" })
+        if (!returnPath) sendStageContent("BACKGROUND", { path: "" }, connectionId)
         return
     }
 
@@ -43,7 +48,7 @@ export async function sendBackgroundToStage(outputId, updater = get(outputs), re
 
     if (returnPath) return bg
 
-    send(STAGE, ["BACKGROUND"], bg)
+    sendStageContent("BACKGROUND", bg, connectionId)
     return
 }
 
@@ -100,11 +105,20 @@ export const receiveSTAGE: WebHandlerTable<StageProtocol> = {
             item.label = getCustomStageLabel(item.type || itemId, item)
         })
 
-        // if (show.disabled) return { id: connectionId, channel: "ERROR", data: "noShow" }
+        const internet = get(connections).STAGE?.[connectionId]?.internet
+        if (internet) {
+            const available = get(outputs)
+            const output = resolveStageOutputId(layout, available, getFirstOutput()?.id)
+            const mirrors = Object.entries(layout.items)
+                .filter(([key, item]: [string, any]) => item.enabled !== false && (item.type === "current_output" || key.includes("current_output")))
+                .map(([, item]: [string, any]) => item.currentOutput?.source || output)
+                .filter((id) => available[id]?.enabled)
+            window.api.send(STAGE, { id: connectionId, channel: "INTERNET_LAYOUT", data: { layout: data.id, output, mirrors } })
+        }
 
-        // initial
-        sendData(STAGE, { channel: "OUT" })
-        sendData(STAGE, { channel: "SHOW_DATA" })
+        const target = internet ? { id: connectionId } : {}
+        sendData(STAGE, { channel: "OUT", ...target })
+        sendData(STAGE, { channel: "SHOW_DATA", ...target })
         sendPptStateToStageConnection(connectionId)
         window.api.send(STAGE, { id: connectionId, channel: "TIMERS", data: get(timers) })
         window.api.send(STAGE, { id: connectionId, channel: "EVENTS", data: get(events) })
@@ -115,7 +129,7 @@ export const receiveSTAGE: WebHandlerTable<StageProtocol> = {
         Object.values(layout.items).forEach(async (item: any) => {
             if (item.type === "media" && item.src) {
                 const data = await getBase64Path(item.src)
-                send(STAGE, ["MEDIA"], { path: item.src, value: data })
+                sendStageContent("MEDIA", { path: item.src, value: data }, connectionId)
             }
         })
 
@@ -134,12 +148,14 @@ export const receiveSTAGE: WebHandlerTable<StageProtocol> = {
         const outputStores = get(outputs)
         const outputId = resolveStageOutputId(stageLayout, outputStores, getFirstOutput()?.id)
         const output = { ...get(outputs)[outputId], id: outputId }
-        if (!output?.out) return
+        const internet = get(connections).STAGE?.[connectionId]?.internet
+        if (!output?.out && !internet) return
+        if (internet) sendStageContent("OUT_SLIDE_CACHE", { [outputId]: get(outputSlideCache)[outputId] }, connectionId)
 
-        const outSlideId = output.out.slide?.id
-        if (outSlideId) send(STAGE, ["SHOW_DATA"], { id: outSlideId, show: get(showsCache)[outSlideId] })
+        const outSlideId = output.out?.slide?.id
+        if (outSlideId) sendStageContent("SHOW_DATA", { id: outSlideId, show: get(showsCache)[outSlideId] }, connectionId)
 
-        sendBackgroundToStage(outputId)
+        sendBackgroundToStage(outputId, outputStores, false, connectionId)
         return { id: msg.id, channel: "OUT", data: output }
     },
     SHOW_DATA: (msg) => {
@@ -159,7 +175,7 @@ export const receiveSTAGE: WebHandlerTable<StageProtocol> = {
         // send media items
         Object.values(show.media || {}).forEach(async (media) => {
             const data = await getBase64Path(media.path || "")
-            send(STAGE, ["MEDIA"], { path: media.path, value: data })
+            sendStageContent("MEDIA", { path: media.path, value: data }, connectionId)
         })
 
         return { id: msg.id, channel: "SHOW_DATA", data: { id: outSlideId, show } }

@@ -1,10 +1,12 @@
 <script lang="ts">
+    import { previewResolution } from "../../common/util/previewStyle"
+
     export let show: any
     export let disableStyle: boolean = false
     export let dynamicResolution: boolean = true
     export let relative: boolean = false
 
-    let resolution: any = show && show.settings.resolution ? show.settings.resolution : { width: 1920, height: 1080 } // $screen.resolution
+    let resolution: any = previewResolution(show?.settings?.resolution || { width: 1920, height: 1080 }) // $screen.resolution
     let slideWidth: number = 0
     let slideHeight: number = 0
     let ratio: number = 1

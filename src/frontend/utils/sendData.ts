@@ -1,3 +1,4 @@
+import { internetCommandExpired } from "../../common/internetControl"
 import { get } from "svelte/store"
 import { CONTROLLER, REMOTE, STAGE } from "../../types/Channels"
 import { Main } from "../../types/IPC/Main"
@@ -68,6 +69,8 @@ export function setConnectedState(type: string, connectionId: string, key = "act
 export async function sendData(id: Clients, msg: ClientMessage, check = false) {
     // console.log(id, msg)
     if (!isMainWindow()) return
+    // A queued IPC delivery must still fit the desktop-issued control window.
+    if (internetCommandExpired(msg.internetDeadline)) return
 
     let channel = msg.channel
     if (channel.includes("API:")) {
@@ -75,8 +78,23 @@ export async function sendData(id: Clients, msg: ClientMessage, check = false) {
         channel = "API"
     }
 
+    // Each internet Stage has a separately authenticated layout and output.
+    // Keep the original LAN broadcast on its first local connection.
+    if (id === STAGE && !msg.id && (channel === "OUT" || channel === "SHOW_DATA")) {
+        const stages = Object.entries(get(connections).STAGE || {})
+        for (const [key, stage] of stages) {
+            if (stage.internet && stage.active) void sendData(STAGE, { ...msg, id: key })
+        }
+        if (!stages.some(([, stage]) => !stage.internet)) return
+    }
+
     let connectionId = msg.id
-    if (!connectionId) connectionId = Object.keys(get(connections)[id] || {})[0]
+    if (!connectionId) {
+        const clients = get(connections)[id] || {}
+        const keys = Object.keys(clients)
+        connectionId = id === REMOTE ? keys.find((key) => clients[key].entered) || keys[0] : keys.find((key) => id !== STAGE || !clients[key].internet)
+    }
+    if (msg.id?.startsWith("internet-") && !get(connections)[id]?.[msg.id]?.internet) return
 
     if (id === REMOTE && requiresRemoteEntry(channel, msg.api) && !isRemoteConnectionAuthorized(connectionId)) return
 
@@ -104,9 +122,11 @@ export async function sendData(id: Clients, msg: ClientMessage, check = false) {
                 ...(apiId === "play_audio" ? { kind: "audio" as const } : {})
             })
             if (result.status !== "success" || !isRemoteConnectionAuthorized(connectionId) || get(outLocked)) return
+            if (internetCommandExpired(msg.internetDeadline)) return
             if (apiId === "play_media" && result.data.kind === "audio") return
             data = await API_ACTIONS[apiId]?.({ ...msg.data, path: result.data.path })
-        } else data = await API_ACTIONS[apiId]?.(msg.data)
+        } else if (msg.internetDeadline !== undefined) data = await API_ACTIONS[apiId]?.(msg.data, msg.internetDeadline)
+        else data = await API_ACTIONS[apiId]?.(msg.data)
 
         if (apiId === "get_thumbnail") msg.data.thumbnail = data
         else msg.data = data

@@ -1,6 +1,8 @@
 <script lang="ts">
     import { onDestroy } from "svelte"
     import type { Item } from "../../../types/Show"
+    import { previewColor } from "../../common/util/previewStyle"
+    import { stageStyle } from "../util/stagePresentation"
     import { getStyles } from "../../common/util/style"
     import { getCurrentTimerValue, joinTimeBig } from "../../common/util/time"
     import { activeTimers, timers } from "../util/stores"
@@ -26,7 +28,7 @@
     $: min = Math.min(timer.start || 0, timer.end || 0)
     $: max = Math.max(timer.start || 0, timer.end || 0)
     $: percentage = Math.max(0, Math.min(100, ((currentTime - min) / (max - min)) * 100))
-    $: itemColor = getStyles(item?.style)?.color || "#ffffff"
+    $: itemColor = previewColor(getStyles(stageStyle(item?.style))?.color) || "#ffffff"
 
     $: overflow = !!timer.overflow && getTimerOverflow(currentTime)
     $: negative = (timer?.start || 0) > (timer?.end || 0) || currentTime < 0
@@ -75,8 +77,8 @@
 {:else if item?.timer?.viewType === "circle"}
     <div class="circle" class:mask={item?.timer?.circleMask} style="--percentage: {percentage};--color: {itemColor};" />
 {:else}
-    <div class="align autoFontSize" style="{style}{(item?.align || '').replaceAll('text-align', 'justify-content')}">
-        <div style="display: flex;white-space: nowrap;{overflow ? 'color: ' + (timer.overflowColor || '#FF4136') + ';' : shouldWarn ? 'color: ' + (timer.warnColor || '#FF8000') + ';' : ''}">
+    <div class="align autoFontSize" style="{style}{stageStyle(item?.align, 'align').replaceAll('text-align', 'justify-content')}">
+        <div style="display: flex;white-space: nowrap;{overflow ? 'color: ' + (previewColor(timer.overflowColor) || '#FF4136') + ';' : shouldWarn ? 'color: ' + (previewColor(timer.warnColor) || '#FF8000') + ';' : ''}">
             {#if !blinkingOff}
                 {#if overflow && negative}
                     <span>-</span>

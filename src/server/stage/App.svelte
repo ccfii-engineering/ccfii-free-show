@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { internet, loginStorage } from "../common/util/internet"
     import { onMount } from "svelte"
     import "../common/brand.css"
     import Button from "../common/components/Button.svelte"
@@ -59,10 +60,10 @@
         const currentId = $selectedLayout || $stageLayout?.id
         _set("selectedLayout", "")
 
-        localStorage.removeItem("selectedLayout")
-        localStorage.removeItem("show")
-        localStorage.removeItem("password")
-        if (currentId) localStorage.removeItem("password_" + currentId)
+        loginStorage.removeItem("selectedLayout")
+        loginStorage.removeItem("show")
+        loginStorage.removeItem("password")
+        if (currentId) loginStorage.removeItem("password_" + currentId)
     }
 
     let isFullscreen: boolean = false
@@ -145,7 +146,7 @@
                         <span class="icon" aria-hidden="true">
                             <Icon id="locked" size={1.1} white />
                         </span>
-                        <input id="password-input" class="input" type="password" name="password" autocomplete="current-password" placeholder={translate("remote.password", $dictionary, "Password")} bind:value={inputPassword} autofocus />
+                        <input id="password-input" class="input" type="password" name="password" autocomplete={internet ? "off" : "current-password"} placeholder={translate("remote.password", $dictionary, "Password")} bind:value={inputPassword} autofocus />
                     </div>
                 </div>
 

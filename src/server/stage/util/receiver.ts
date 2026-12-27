@@ -1,3 +1,4 @@
+import { internet, loginStorage } from "../../common/util/internet"
 import type { Output } from "../../../types/Output"
 import type { Show } from "../../../types/Show"
 import type { StageResponses } from "../../../types/stage/protocol"
@@ -13,7 +14,7 @@ export const receiver: WebReceiverTable<StageResponses> = {
         if (!data.length) return
 
         const urlParams = new URLSearchParams(window.location.search)
-        const pwdQuery = urlParams.get("password") || ""
+        const pwdQuery = internet ? undefined : urlParams.get("password") || ""
 
         if (data.length === 1) {
             openLayout(data[0].id, pwdQuery)
@@ -35,7 +36,7 @@ export const receiver: WebReceiverTable<StageResponses> = {
             }
         }
 
-        const storedValue = localStorage.getItem("selectedLayout") || localStorage.getItem("show")
+        const storedValue = loginStorage.getItem("selectedLayout") || loginStorage.getItem("show")
         if (storedValue) {
             openLayout(storedValue, pwdQuery)
             return
@@ -49,8 +50,8 @@ export const receiver: WebReceiverTable<StageResponses> = {
 
         const id = data.id || _get("selectedLayout") || lastAttemptedLayoutId
         if (lastAttemptedPassword) {
-            localStorage.setItem("password_" + id, lastAttemptedPassword)
-            localStorage.setItem("password", lastAttemptedPassword)
+            loginStorage.setItem("password_" + id, lastAttemptedPassword)
+            loginStorage.setItem("password", lastAttemptedPassword)
         }
 
         _set("passwordRequiredLayout", null)
@@ -102,8 +103,8 @@ export const receiver: WebReceiverTable<StageResponses> = {
             const layoutsList = _get("layouts") || []
             const layoutObj = layoutsList.find((a) => a.id === layoutId)
             _set("passwordRequiredLayout", { id: layoutId, name: layoutObj?.name || "" })
-            localStorage.removeItem("password")
-            if (layoutId) localStorage.removeItem("password_" + layoutId)
+            loginStorage.removeItem("password")
+            if (layoutId) loginStorage.removeItem("password_" + layoutId)
         } else {
             setError(data)
         }

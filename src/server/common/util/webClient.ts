@@ -1,3 +1,4 @@
+import { internet, connectInvitation } from "./internet"
 import { io } from "socket.io-client"
 import { uid } from "uid"
 import type { WebProtocolDef, WebReceiverTable, WebSendArgs } from "../../../types/WebProtocol"
@@ -61,7 +62,7 @@ interface Remembered {
 }
 
 export function createWebClient<P extends WebProtocolDef<P>, R extends object>(options: WebClientOptions<R>) {
-    const socket = options.connect ? options.connect() : (io() as unknown as WebSocketLike)
+    const socket = options.connect ? options.connect() : internet ? connectInvitation(options.event) : (io() as unknown as WebSocketLike)
     const preAuthKeys = options.preAuthKeys || []
     const timeoutDefault = options.requestTimeoutMs ?? 3000
 

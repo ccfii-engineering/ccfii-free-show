@@ -1,4 +1,6 @@
 <script lang="ts">
+    import { internet } from "../../common/util/internet"
+    import { previewColor, previewResolution } from "../../common/util/previewStyle"
     import { getStyleResolution } from "../../common/util/getStyleResolution"
     import { clone } from "../../common/util/helpers"
     import { getSlideTextItems, shouldItemBeShown } from "../util/itemHelpers"
@@ -10,7 +12,7 @@
 
     let width: number = 0
     let height: number = 0
-    $: resolution = width > 0 && height > 0 ? { width, height } : ($stageLayout?.settings?.resolution || { width: 1920, height: 1080 })
+    $: resolution = width > 0 && height > 0 ? { width, height } : previewResolution($stageLayout?.settings?.resolution || { width: 1920, height: 1080 })
 
     // debounce remounting when resizing to avoid rapid remounts causing lag
     let resizeKey: string = `${width}-${height}-${Date.now()}`
@@ -49,12 +51,12 @@
 </script>
 
 <div class="main" bind:offsetWidth={width} bind:offsetHeight={height}>
-    <div class="slide">
+    <div class="slide" class:internet>
         {#if $stageLayout}
             <!-- {#key show.settings.autoStretch} -->
             <!-- dynamicResolution={show.settings.autoStretch !== false} -->
             {#key resizeKey}
-                <Zoomed show={$stageLayout} style={getStyleResolution(resolution, width, height) + ";" + `background-color: ${$stageLayout.settings.color || "#000000"};`} dynamicResolution disableStyle>
+                <Zoomed show={$stageLayout} style={getStyleResolution(resolution, width, height) + ";" + `background-color: ${previewColor($stageLayout.settings.color || "") || "#000000"};`} dynamicResolution disableStyle>
                     {#each Object.entries($stageLayout.items) as [id, item]}
                         {#if (item.type || item.enabled !== false) && shouldItemBeShown(item, item.type === "slide_text" ? getSlideTextItems($stageLayout, item, $output) : [], { type: "stage" }, conditionsUpdater)}
                             {#key $stageLayout}
@@ -76,6 +78,10 @@
         height: 100%;
         background: var(--primary-darkest);
         /* background: black; */
+    }
+
+    .slide.internet {
+        contain: paint;
     }
 
     .slide {

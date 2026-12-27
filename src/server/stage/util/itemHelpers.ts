@@ -6,6 +6,7 @@ import { keysToID, sortByName } from "../../common/util/helpers"
 import { getStyles } from "../../common/util/style"
 import { getCurrentTimerValue } from "../../common/util/time"
 import { getDynamicValue, getLayoutRef, replaceDynamicValues } from "../helpers/show"
+import { stageStyle } from "./stagePresentation"
 import { getItemText } from "../helpers/textStyle"
 import { activeTimers, output, outputSlideCache, showsCache, timers, variables } from "./stores"
 
@@ -55,7 +56,7 @@ export function shouldItemBeShown(item: Item, allItems: Item[] = [], { outputId,
     // check bindings
     if (item.bindings?.length && !item.bindings.includes(outputId)) return false
 
-    if (type === "stage") allItems = getTempItems(item, allItems)
+    if (type === "stage") allItems = getTempItems(item, allItems) || []
 
     if (!allItems.length) allItems = [item]
     const slideItems = allItems.filter((a) => !a.bindings?.length || a.bindings.includes(outputId))
@@ -273,7 +274,7 @@ export function labelHasRoomAbove(stageLayout: StageLayout | null, id: string, l
 }
 
 function getItemRect(style: string | undefined) {
-    const s = getStyles(style, true)
+    const s = getStyles(stageStyle(style), true)
     const rect = { left: Number(s.left), top: Number(s.top), width: Number(s.width), height: Number(s.height) }
     if (Object.values(rect).some((v) => !isFinite(v))) return null
     return rect

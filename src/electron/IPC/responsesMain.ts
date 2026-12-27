@@ -27,7 +27,7 @@ import { captureSlide, doesMediaExist, getThumbnail, getThumbnailFolderPath, pdf
 import { OutputHelper } from "../output/OutputHelper"
 import { libreConvert } from "../output/ppt/libreConverter"
 import { getPresentationApplications, presentationControl, startSlideshow } from "../output/ppt/presentation"
-import { closeServers, isServerConnectionActive, startServers, updateServerData } from "../servers"
+import { closeServers, internetConnect, isServerConnectionActive, startServers, updateServerData } from "../servers"
 import { processAudioData, timecodeStart, timecodeStop, updateTimecodeValue } from "../timecode/timecode"
 import { apiReturnData, emitOSC, startWebSocketAndRest, stopApiListener } from "../utils/api"
 import { closeMain } from "../utils/close"
@@ -155,6 +155,7 @@ export const mainResponses: MainResponses = {
     // SERVERS
     [Main.START]: (data) => startServers(data),
     [Main.STOP]: () => closeServers(),
+    [Main.INTERNET_CONNECT]: (data, event) => (mainWindow?.webContents === event.sender ? internetConnect(data) : { state: "unavailable" }),
     [Main.SERVER_DATA]: (data) => updateServerData(data),
     // WebSocket / REST / OSC
     [Main.WEBSOCKET_START]: (port) => startWebSocketAndRest(port),

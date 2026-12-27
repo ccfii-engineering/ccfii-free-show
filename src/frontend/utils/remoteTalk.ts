@@ -1,3 +1,4 @@
+import { internetCommandExpired } from "../../common/internetControl"
 import { get } from "svelte/store"
 import { toRemotePptState } from "../../common/presentation/pptRemoteState"
 import { sendPptImages } from "./pptBroadcast"
@@ -74,6 +75,7 @@ export const receiveREMOTE: WebHandlerTable<RemoteProtocol> = {
 
         if (loadingShow !== showID) return
 
+        if (internetCommandExpired(msg.internetDeadline) || (msg.internetDeadline !== undefined && !isRemoteConnectionAuthorized(msg.id))) return
         openShow(showID)
         return { id: msg.id, channel: "SHOW", data }
     },
@@ -346,7 +348,7 @@ export const receiveREMOTE: WebHandlerTable<RemoteProtocol> = {
         if (result.status !== "success" || !isRemoteConnectionAuthorized(connectionId)) {
             return { id: connectionId, channel: "MEDIA_PLAY_RESULT", data: { requestId: request.requestId, ok: false, code: remoteMediaResultCode(result) } }
         }
-        if (get(outLocked)) return { id: connectionId, channel: "MEDIA_PLAY_RESULT", data: { requestId: request.requestId, ok: false, code: "unavailable" } }
+        if (get(outLocked) || internetCommandExpired(msg.internetDeadline)) return { id: connectionId, channel: "MEDIA_PLAY_RESULT", data: { requestId: request.requestId, ok: false, code: "unavailable" } }
 
         if (result.data.kind === "audio") API_ACTIONS.play_audio({ path: result.data.path })
         else {
@@ -379,7 +381,7 @@ export async function initializeRemote(id: string) {
     window.api.send(REMOTE, { id, channel: "ACCESS", data: null })
 
     // Send initial data to remote client
-    sendData(REMOTE, { channel: "PROJECTS", data: removeDeleted(keysToID(get(projects))) })
+    sendData(REMOTE, { channel: "PROJECTS", ...(get(connections).REMOTE?.[id]?.internet ? { id } : {}), data: removeDeleted(keysToID(get(projects))) })
     send(REMOTE, ["FOLDERS"], { folders: get(folders), opened: get(openedFolders) })
     send(REMOTE, ["PROJECT"], get(activeProject))
 
